@@ -1,9 +1,9 @@
-# promo_link_checker_v1.7.py
-# 2026-11-26  Jonghyun Park w/ Claude
-# updated: 2026-11-26 — v1.7: EXCLUDE_LINK_KEYWORDS 로 뺀 링크 중 캠페인 키워드에도 걸린 것을 output/_excluded_link_log.csv 에 남긴다.
+# promo_link_checker_v1.8.py
+# 2026-12-01  Jonghyun Park w/ Claude
+# updated: 2026-12-01 - v1.8: 첫 hit 메일 맨 위에 sitecode 별 타겟 랜딩 URL 요약(중복 제거)을 작은 글씨로 넣는다 (MAIL_SUMMARY_FONT_SIZE).
+#                       그 아래에 제외 키워드 전체 + 이번 실행에서 제외 키워드로 뺀 링크(sitecode, 규칙, URL)를 같은 크기 회색으로.
+# updated: 2026-11-26 - v1.7: EXCLUDE_LINK_KEYWORDS 로 뺀 링크 중 캠페인 키워드에도 걸린 것을 output/_excluded_link_log.csv 에 남긴다.
 #                       promo_change_mail 이 기간 안 기록을 맨 위 요약에 회색 한 줄로 알린다 (팀원이 누락으로 오해하지 않게).
-# updated: 2026-11-26 — v1.6: EXCLUDE_LINK_KEYWORDS 추가 - KEYWORDS 와 같은 문법(구간 AND, '@sitecode' 한정)으로 적은 규칙에
-#                       걸리는 링크는 캠페인 키워드가 맞아도 hit 에서 뺀다 (특정 sitecode 의 상시 페이지 오탐 방지).
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_link_checker — 국가별 홈 · 프로모션(offer) 페이지의 클릭 가능한 요소 중에
@@ -347,6 +347,8 @@ MAIL_SUBJECT_PREFIX: str = "[promo_link_checker]"
 MAIL_MOVE_TO_FOLDER: str = ""
 # 보낸 메일이 받은편함에 도착하기를 기다리는 상한(초). 그 안에 안 오면 다음 실행 때 옮긴다.
 MAIL_MOVE_WAIT_SEC: int = 60
+# 첫 hit 메일 맨 위 '발견된 타겟 랜딩 URL' 요약의 글자 크기 (본문 10.5pt 보다 작게 — sitecode 가 많으면 길어진다)
+MAIL_SUMMARY_FONT_SIZE: str = "8.5pt"
 # 본문에 넣는 캡처 이미지 가로폭(px) / sitecode 당 넣을 캡처 최대 장수 (넘는 건 경로만 적는다)
 MAIL_INLINE_IMAGE_WIDTH: int = 700
 MAIL_MAX_IMAGES_PER_SITE: int = 3
@@ -1597,11 +1599,56 @@ def _capture_label(path: Path) -> str:
         return Path(path).name
 
 
-def _first_hit_html(first_hits: dict[str, list[dict]]) -> tuple[str, list[tuple[str, Path]]]:
+def _excluded_html(excluded: list[dict]) -> str:
+    """첫 hit 메일용 — 지금 쓰는 제외 키워드 + 이번 실행에서 그 규칙으로 뺀 링크(sitecode · 규칙 · URL)를 작은 회색 글씨로.
+    excluded = [{"sitecode", "exclude_rule", "link"}, ...]. 제외 규칙이 하나도 없으면 빈 문자열."""
+    esc = html.escape
+    rules = [describe_rule(r) for r in parse_keyword_rules(EXCLUDE_LINK_KEYWORDS)]
+    if not rules and not excluded:
+        return ""
+    out = [f'<div style="font-size:{MAIL_SUMMARY_FONT_SIZE};color:#888;margin:0 0 14px">'
+           f'<b>제외 키워드</b>: {esc(" | ".join(rules)) if rules else "없음"}']
+    seen: set[tuple[str, str]] = set()
+    rows = []
+    for e in sorted(excluded, key=lambda e: (e["sitecode"], e["link"])):
+        if (e["sitecode"], e["link"]) in seen:
+            continue
+        seen.add((e["sitecode"], e["link"]))
+        rows.append(f'<tr><td style="padding:0 10px 0 0">{esc(e["sitecode"])}</td>'
+                    f'<td style="padding:0 10px 0 0">{esc(e["exclude_rule"])}</td>'
+                    f'<td><a style="color:#888" href="{esc(e["link"], quote=True)}">{esc(e["link"])}</a></td></tr>')
+    if rows:
+        out.append(f'<br>이번 실행에서 제외 키워드로 뺀 링크 {len(rows)}건'
+                   f'<table style="font-size:{MAIL_SUMMARY_FONT_SIZE};color:#888;border-collapse:collapse">'
+                   + "".join(rows) + "</table>")
+    out.append("</div>")
+    return "".join(out)
+
+
+def _first_hit_html(first_hits: dict[str, list[dict]],
+                    excluded: list[dict] | None = None) -> tuple[str, list[tuple[str, Path]]]:
     """메일 본문 HTML 과 인라인으로 넣을 이미지 [(content-id, 경로)] 를 만든다. first_hits = {sitecode: [결과 행, ...]}"""
     esc = html.escape
     parts = ['<div style="font-family:Segoe UI,Malgun Gothic,sans-serif;font-size:10.5pt">',
              f"<p>지금까지 hit 가 없던 sitecode <b>{len(first_hits)}개</b>에서 타겟 링크가 처음 발견됐습니다.</p>"]
+    # 맨 위 요약 — sitecode 별 타겟 랜딩 URL(매칭 링크)만 중복 없이 모아 작은 글씨로
+    summary: list[str] = []
+    for sc in sorted(first_hits):
+        seen: list[str] = []
+        for row in first_hits[sc]:
+            for ln in (row.get("links") or "").split("\n"):
+                link = ln.strip().partition(" ")[0]
+                if link.startswith("http") and link not in seen:
+                    seen.append(link)
+        for link in seen:
+            summary.append(f'<tr><td style="padding:0 10px 0 0;vertical-align:top"><b>{esc(sc)}</b></td>'
+                           f'<td><a href="{esc(link, quote=True)}">{esc(link)}</a></td></tr>')
+    if summary:
+        parts.append(f'<div style="font-size:{MAIL_SUMMARY_FONT_SIZE};margin:4px 0 14px;padding:6px 8px;'
+                     f'background:#f6f6f6;border-left:3px solid #c00"><b>발견된 타겟 랜딩 URL</b>'
+                     f'<table style="font-size:{MAIL_SUMMARY_FONT_SIZE};border-collapse:collapse;margin-top:3px">'
+                     + "".join(summary) + "</table></div>")
+    parts.append(_excluded_html(excluded or []))
     images: list[tuple[str, Path]] = []
     for sc in sorted(first_hits):
         parts.append(f'<h2 style="margin:18px 0 6px;border-bottom:2px solid #c00">{esc(sc)}</h2>')
@@ -1652,7 +1699,8 @@ def _outlook_self_address(ns) -> str:
     return user.Address
 
 
-def send_first_hit_mail(first_hits: dict[str, list[dict]], subject_tag: str = "") -> bool:
+def send_first_hit_mail(first_hits: dict[str, list[dict]], subject_tag: str = "",
+                        excluded: list[dict] | None = None) -> bool:
     """처음 hit 된 sitecode 알림 메일을 보낸다. 실패하면 경고만 남기고 False."""
     try:
         import win32com.client
@@ -1662,7 +1710,7 @@ def send_first_hit_mail(first_hits: dict[str, list[dict]], subject_tag: str = ""
     try:
         outlook = win32com.client.Dispatch("Outlook.Application")
         ns = outlook.GetNamespace("MAPI")
-        body, images = _first_hit_html(first_hits)
+        body, images = _first_hit_html(first_hits, excluded)
         mail = outlook.CreateItem(_OL_MAIL_ITEM)
         mail.To = MAIL_TO.strip() or _outlook_self_address(ns)
         mail.Subject = (f"{MAIL_SUBJECT_PREFIX}{subject_tag} 첫 hit {len(first_hits)}개 site: "
@@ -1952,6 +2000,7 @@ def run(sitecodes: list[str], pages: list[str], capture: bool, run_date: str, ma
     # 메일 알림용 — 캡처 기록이 하나라도 있는 sitecode. 여기에 없는 sitecode 가 이번 실행에서 hit 면 "첫 hit" 다.
     seen_sites = {key.split("|", 1)[0] for key, bucket in capture_state.items() if bucket}
     first_hits: dict[str, list[dict]] = {}      # sitecode → 이번 실행의 hit 행들 (home · offer)
+    run_excluded: list[dict] = []               # 이번 실행에서 제외 키워드로 뺀 링크 (첫 hit 메일에 작게 적는다)
     # GNB/Footer 판정용 sitecode 단위 기록 — 워커가 자기 sitecode 것만 고친다 (앞 페이지에서 찍은 요소를 다음 페이지에 알림)
     site_known = {sc: _site_known(capture_state, sc) for sc in sitecodes}
     # 영역 이미지 해시 기록 — 캡처 기록과 같이 워커는 읽기만, 갱신·저장은 메인 스레드
@@ -2006,6 +2055,7 @@ def run(sitecodes: list[str], pages: list[str], capture: bool, run_date: str, ma
             excluded = row.pop("excluded", "")
             _append_result_csv(csv_path, row)     # 메인 스레드에서만 쓴다
             if excluded:
+                run_excluded.extend({"sitecode": row["sitecode"], **e} for e in json.loads(excluded))
                 _append_csv_log(EXCLUDED_LINK_LOG_NAME, EXCLUDED_LINK_LOG_COLUMNS,
                                 [{"checked_at": row["checked_at"], "sitecode": row["sitecode"], "page": row["page"], **e}
                                  for e in json.loads(excluded)], "제외 링크 기록")
@@ -2057,7 +2107,7 @@ def run(sitecodes: list[str], pages: list[str], capture: bool, run_date: str, ma
                 pass
 
     if mail and MAIL_ON_FIRST_HIT:
-        sent = bool(first_hits) and send_first_hit_mail(first_hits)
+        sent = bool(first_hits) and send_first_hit_mail(first_hits, excluded=run_excluded)
         # 보낸 직후에는 도착을 기다려 옮기고, 보낸 게 없어도 지난 실행에서 못 옮긴 메일이 있으면 옮긴다
         move_alert_mails(MAIL_MOVE_WAIT_SEC if sent else 0)
 

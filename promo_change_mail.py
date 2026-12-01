@@ -1,9 +1,9 @@
 # promo_change_mail.py
-# 2026-11-26  Jonghyun Park w/ Claude
+# 2026-12-01  Jonghyun Park w/ Claude
+# updated: 2026-12-01 - v1.8: 맨 위 요약 아래에 제외 키워드 전체 + 기간 안에 뺀 링크(sitecode, 규칙, URL)를
+#   checker 의 MAIL_SUMMARY_FONT_SIZE 크기 회색 표로 적는다 (SHOW_EXCLUDED_LINKS)
 # updated: 2026-11-26 - v1.7: 맨 위 요약 맨 아래에 "(제외 규칙으로 뺀 링크) gr: christmas theater 1건" 회색 한 줄 추가
 #   (checker 의 EXCLUDED_LINK_LOG_NAME 기록 중 기간 안 것, sitecode · 제외 규칙별 링크 수. 없으면 줄 없음. SHOW_EXCLUDED_LINKS)
-# updated: 2026-11-23 — v1.6: "감지 안 됨" 을 두 줄로 나눴다 — 일정 엑셀 SCHEDULE_API_EXCLUDE_HEADER 열이 'O' 인 site 는
-#   별도 줄(API 제외, 회색)로, 나머지를 먼저 굵게. checker 에서 '/offer/ 없음' 사유로 주석 처리된 site 는 (offer 없음) 으로 표시
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_change_mail — promo_link_checker 가 새로 캡처한 클릭 요소(신규 · 디자인변경)를 모아 메일로 알린다.
@@ -279,6 +279,25 @@ def excluded_links(m, days: list[str]) -> list[str]:
     return [f"{sc}: {rule} {len(v)}건" for (sc, rule), v in sorted(links.items())]
 
 
+def excluded_link_rows(m, days: list[str]) -> list[tuple[str, str, str]]:
+    """기간 안에 제외 키워드로 뺀 링크 [(sitecode, 제외 규칙, URL), ...] — 중복 제거. 메일에 URL 까지 작게 적는 용."""
+    name = getattr(m, "EXCLUDED_LINK_LOG_NAME", "")
+    path = m.OUTPUT_DIR / name if name else None
+    if not SHOW_EXCLUDED_LINKS or not path or not path.is_file():
+        return []
+    import csv
+    rows: set[tuple[str, str, str]] = set()
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f):
+                if (r.get("checked_at") or "")[:10] in days:
+                    rows.add((r["sitecode"], r["exclude_rule"], r["link"]))
+    except Exception as e:
+        print(f"⚠ 제외 링크 기록을 못 읽음: {e}")
+        return []
+    return sorted(rows)
+
+
 def _desc(design: dict, first_seen: str, esc) -> str:
     """요소 한 줄 설명 — 날짜 · 카드 종류 · 크기 + 이미지 파일명 또는 텍스트."""
     classes = " ".join(design.get("classes") or [])
@@ -328,6 +347,19 @@ def build_html(m, by_site: dict[str, list[dict]], days: list[str],
         # 의도적으로 뺀 것이라 강조 없이 회색 (팀원이 누락으로 오해하지 않게만)
         lines.append(f'<li style="color:#888">(제외 규칙으로 뺀 링크) {esc(", ".join(excluded))}</li>')
     parts.append(f'<ul style="margin:4px 0 10px">{"".join(lines)}</ul>')
+    # 제외 키워드 전체 + 뺀 링크 URL 을 작은 회색 글씨로 (checker 의 첫 hit 메일과 같은 모양)
+    ex_rows = excluded_link_rows(m, days) if excluded else []
+    rules = [m.describe_rule(r) for r in m.parse_keyword_rules(getattr(m, "EXCLUDE_LINK_KEYWORDS", ""))]
+    if SHOW_EXCLUDED_LINKS and (rules or ex_rows):
+        fs = getattr(m, "MAIL_SUMMARY_FONT_SIZE", "8.5pt")
+        block = [f'<div style="font-size:{fs};color:#888;margin:0 0 12px">'
+                 f'<b>제외 키워드</b>: {esc(" | ".join(rules)) if rules else "없음"}']
+        if ex_rows:
+            block.append(f'<table style="font-size:{fs};color:#888;border-collapse:collapse">' + "".join(
+                f'<tr><td style="padding:0 10px 0 0">{esc(sc)}</td><td style="padding:0 10px 0 0">{esc(rule)}</td>'
+                f'<td><a style="color:#888" href="{esc(link, quote=True)}">{esc(link)}</a></td></tr>'
+                for sc, rule, link in ex_rows) + "</table>")
+        parts.append("".join(block) + "</div>")
     images: list[tuple[str, Path]] = []
     cid_of: dict[Path, str] = {}       # 같은 캡처는 메일에 한 번만 싣는다
     td = 'style="border:1px solid #ccc;padding:4px 6px;vertical-align:top"'
