@@ -1,9 +1,9 @@
-# promo_link_checker_v1.8.py
+# promo_link_checker_v1.9.py
 # 2026-12-01  Jonghyun Park w/ Claude
+# updated: 2026-12-01 - v1.9: MAIL_MOVE_WAIT_SEC 기본값 60 -> 300. 보낸 첫 hit 메일이 받은편함에 2~3분 뒤 도착해
+#                       폴더로 옮겨지지 않고 남던 문제. promo_change_mail 은 디자인변경 '전' 이미지를 가장 닮은 요소에서 고른다.
 # updated: 2026-12-01 - v1.8: 첫 hit 메일 맨 위에 sitecode 별 타겟 랜딩 URL 요약(중복 제거)을 작은 글씨로 넣는다 (MAIL_SUMMARY_FONT_SIZE).
 #                       그 아래에 제외 키워드 전체 + 이번 실행에서 제외 키워드로 뺀 링크(sitecode, 규칙, URL)를 같은 크기 회색으로.
-# updated: 2026-11-26 - v1.7: EXCLUDE_LINK_KEYWORDS 로 뺀 링크 중 캠페인 키워드에도 걸린 것을 output/_excluded_link_log.csv 에 남긴다.
-#                       promo_change_mail 이 기간 안 기록을 맨 위 요약에 회색 한 줄로 알린다 (팀원이 누락으로 오해하지 않게).
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_link_checker — 국가별 홈 · 프로모션(offer) 페이지의 클릭 가능한 요소 중에
@@ -345,8 +345,8 @@ MAIL_TO: str = ""
 MAIL_SUBJECT_PREFIX: str = "[promo_link_checker]"
 # 받은 알림 메일을 옮길 폴더 — 받은편함 기준 하위 경로("/" 구분, 예: "Alerts/Promo"). 없으면 만든다. 빈 문자열이면 안 옮긴다.
 MAIL_MOVE_TO_FOLDER: str = ""
-# 보낸 메일이 받은편함에 도착하기를 기다리는 상한(초). 그 안에 안 오면 다음 실행 때 옮긴다.
-MAIL_MOVE_WAIT_SEC: int = 60
+# 보낸 메일이 받은편함에 도착하기를 기다리는 상한(초). 그 안에 안 오면 다음 실행 때 옮긴다. (메일 서버에 따라 2~3분 걸릴 때가 있어 300)
+MAIL_MOVE_WAIT_SEC: int = 300
 # 첫 hit 메일 맨 위 '발견된 타겟 랜딩 URL' 요약의 글자 크기 (본문 10.5pt 보다 작게 — sitecode 가 많으면 길어진다)
 MAIL_SUMMARY_FONT_SIZE: str = "8.5pt"
 # 본문에 넣는 캡처 이미지 가로폭(px) / sitecode 당 넣을 캡처 최대 장수 (넘는 건 경로만 적는다)

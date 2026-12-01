@@ -1,9 +1,9 @@
 # promo_change_mail.py
 # 2026-12-01  Jonghyun Park w/ Claude
+# updated: 2026-12-01 - v1.9: 디자인변경의 '전' 이미지를 가장 닮은 요소(겹치는 class 가 많은 기록)에서 먼저 고른다.
+#   같은 링크에 GNB 1단 메뉴와 펼친 메뉴 카드가 같이 있으면, 1단 메뉴 변경에 펼친 메뉴 캡처가 '전' 으로 붙던 문제
 # updated: 2026-12-01 - v1.8: 맨 위 요약 아래에 제외 키워드 전체 + 기간 안에 뺀 링크(sitecode, 규칙, URL)를
 #   checker 의 MAIL_SUMMARY_FONT_SIZE 크기 회색 표로 적는다 (SHOW_EXCLUDED_LINKS)
-# updated: 2026-11-26 - v1.7: 맨 위 요약 맨 아래에 "(제외 규칙으로 뺀 링크) gr: christmas theater 1건" 회색 한 줄 추가
-#   (checker 의 EXCLUDED_LINK_LOG_NAME 기록 중 기간 안 것, sitecode · 제외 규칙별 링크 수. 없으면 줄 없음. SHOW_EXCLUDED_LINKS)
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_change_mail — promo_link_checker 가 새로 캡처한 클릭 요소(신규 · 디자인변경)를 모아 메일로 알린다.
@@ -130,11 +130,25 @@ def load_json(path: Path) -> dict:
         return {}
 
 
+def _element_score(a: dict, b: dict) -> tuple[int, int]:
+    """두 기록이 얼마나 같은 자리의 요소인지: (겹치는 class 수, 메뉴 캡처 여부 일치).
+    예: GNB 1단 메뉴(nv00-gnb-v5__l0-menu-link) 와 펼친 메뉴 카드(…l2-highlights-link) 는 0 개가 겹쳐 다른 요소로,
+    KV 버튼 cta--white → cta--black 은 'cta', 'cta--outlined' 가 겹쳐 같은 요소로 본다.
+    두 번째 값은 캡처 파일명의 '_menu_'(메뉴를 펼쳐 찍은 캡처) 여부가 같은지."""
+    ca = set((a.get("design") or {}).get("classes") or [])
+    cb = set((b.get("design") or {}).get("classes") or [])
+    menu = ("_menu_" in Path(a.get("capture", "")).name) == ("_menu_" in Path(b.get("capture", "")).name)
+    return len(ca & cb), int(menu)
+
+
 def _previous(fps: dict, fp: str, first_seen: str) -> dict | None:
-    """같은 링크의 직전 디자인 기록 — 이번보다 **앞선 날짜**에 처음 기록된 것 중 가장 늦은 것.
-    같은 날 기록은 같은 실행에서 함께 발견된 다른 요소(같은 링크의 이미지 카드 · 텍스트 카드 등)라 전으로 보지 않는다."""
+    """같은 링크의 직전 디자인 기록. 이번보다 **앞선 날짜**에 처음 기록된 것 중에서 고른다.
+    같은 날 기록은 같은 실행에서 함께 발견된 다른 요소(같은 링크의 이미지 카드 · 텍스트 카드 등)라 전으로 보지 않는다.
+    같은 링크에 요소가 여러 개면(GNB 1단 메뉴 + 펼친 메뉴 카드 + KV 버튼 등) **이번 요소와 가장 닮은 요소**
+    (_element_score) 를 먼저, 그중 가장 늦은 기록을 고른다. 날짜만 보면 '전' 이 다른 요소의 캡처로 잡혀 비교 이미지가 어긋난다."""
+    cur = fps.get(fp) or {}
     older = [v for f, v in fps.items() if f != fp and v.get("first_seen", "") < first_seen]
-    return max(older, key=lambda v: v.get("first_seen", "")) if older else None
+    return max(older, key=lambda v: (_element_score(v, cur), v.get("first_seen", ""))) if older else None
 
 
 def collect(state: dict, days: set[str], sent: dict, resend: bool) -> dict[str, list[dict]]:

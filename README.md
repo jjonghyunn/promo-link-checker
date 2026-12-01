@@ -4,7 +4,7 @@
 결과를 `_daily_report.xlsx` 에 하루 1블록씩 누적하는 도구. 캡처는 **처음 보는 hit 요소, 또는 디자인이
 바뀐 요소가 있을 때만 1회** 찍는다(매일 누적 캡처하지 않음).
 
-- 단일 파일 `promo_link_checker_v1.8.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
+- 단일 파일 `promo_link_checker_v1.9.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
 
 ---
 
@@ -108,7 +108,7 @@ offer
 | `MAIL_TO` | 받는 사람(여러 명이면 세미콜론). 비우면 Outlook 기본 계정 = 자기 자신 |
 | `MAIL_SUBJECT_PREFIX` | 제목 맨 앞에 붙는 말. 폴더 이동 대상도 이 접두로 찾는다 |
 | `MAIL_MOVE_TO_FOLDER` | 받은 알림 메일을 옮길 폴더 — 받은편함 기준 하위 경로(`/` 구분). 없으면 만든다. 비우면 안 옮긴다 |
-| `MAIL_MOVE_WAIT_SEC` | 보낸 메일이 받은편함에 도착하기를 기다리는 상한(초) |
+| `MAIL_MOVE_WAIT_SEC` | 보낸 메일이 받은편함에 도착하기를 기다리는 상한(초). 기본 300 (도착까지 2~3분 걸릴 때가 있다) (v1.9) |
 | `MAIL_SUMMARY_FONT_SIZE` | 본문 맨 위 '발견된 타겟 랜딩 URL' 요약(sitecode 별 매칭 링크, 중복 제거)의 글자 크기. 첫 hit 메일에만 (변경 메일 없음). 그 아래에 **제외 키워드 전체 + 이번 실행에서 뺀 링크(sitecode, 규칙, URL)** 를 같은 크기 회색으로 (변경 메일에도 같은 블록) (v1.8) |
 | `MAIL_INLINE_IMAGE_WIDTH` / `MAIL_MAX_IMAGES_PER_SITE` | 본문 이미지 가로폭 / sitecode 당 넣을 캡처 장수 |
 
@@ -149,19 +149,19 @@ offer
 ## 3. 실행
 
 ```bash
-python promo_link_checker_v1.8.py                    # SITECODES 전체
-python promo_link_checker_v1.8.py --sitecodes ae,hq # 일부 국가만
-python promo_link_checker_v1.8.py --pages home       # 일부 페이지만
-python promo_link_checker_v1.8.py --no-capture       # hit 여도 캡처 안 함
-python promo_link_checker_v1.8.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
-python promo_link_checker_v1.8.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
+python promo_link_checker_v1.9.py                    # SITECODES 전체
+python promo_link_checker_v1.9.py --sitecodes ae,hq # 일부 국가만
+python promo_link_checker_v1.9.py --pages home       # 일부 페이지만
+python promo_link_checker_v1.9.py --no-capture       # hit 여도 캡처 안 함
+python promo_link_checker_v1.9.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
+python promo_link_checker_v1.9.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
 ```
 
 ## 4. 출력
 
 ```
 promo_link_checker/
-├── promo_link_checker_v1.8.py
+├── promo_link_checker_v1.9.py
 ├── README.md
 └── output/
     ├── _daily_report.xlsx            ← 일일 누적 리포트
@@ -286,7 +286,7 @@ promo_link_checker/
 작업명 `promo_link_checker_<캠페인>`, 매일 **09:31 · 12:01**, `pythonw.exe` 직접 실행(콘솔 창 없음):
 
 ```powershell
-$script   = "<운영 폴더>\promo_link_checker_v1.8.py"
+$script   = "<운영 폴더>\promo_link_checker_v1.9.py"
 $action   = New-ScheduledTaskAction -Execute "C:\Python314\pythonw.exe" -Argument "`"$script`"" -WorkingDirectory (Split-Path $script)
 $trigger  = @("09:31", "12:01") | ForEach-Object { $t = New-ScheduledTaskTrigger -Daily -At $_; $t.EndBoundary = "2026-12-10T23:59:59"; $t }
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
@@ -331,6 +331,8 @@ Get-ScheduledTask -TaskName "promo_link_checker_<캠페인>" | Get-ScheduledTask
   - 같은 캡처 쌍을 공유하는 요소는 한 행으로 묶는다. 전 / 후 칸 위에 요소 설명(날짜 · 카드 종류 · 크기 · 이미지 파일명 / 텍스트)을 적는다.
   - 디자인변경: 같은 링크의 **앞선 날짜** 기록과 비교한다. 같은 날 같은 링크로 함께 잡힌 다른 요소(이미지 카드 · 텍스트 카드 등)는
     checker 가 디자인변경으로 적어도 신규로 본다. 신규: 전은 `— (신규)`.
+    같은 링크에 요소가 여럿이면(GNB 1단 메뉴, 펼친 메뉴 카드, KV 버튼 등) **이번 요소와 class 가 가장 많이 겹치는 기록**을 '전' 으로 고른다
+    (메뉴를 펼친 캡처끼리, 펼치지 않은 캡처끼리 비교되게). 같으면 가장 늦은 기록.
 - **제목**: `<MAIL_SUBJECT_PREFIX>[변경] MM-DD 신규 N · 디자인변경 N (N개 site: …)`. checker 접두를 그대로 쓰므로
   보낸 직후 받은 메일을 `MAIL_MOVE_TO_FOLDER` 로 옮긴다 (늦게 오면 다음 checker 실행 때 같이 옮겨진다).
 
