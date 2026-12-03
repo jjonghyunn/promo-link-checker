@@ -1,9 +1,9 @@
 # promo_change_mail.py
-# 2026-12-01  Jonghyun Park w/ Claude
+# 2026-12-03  Jonghyun Park w/ Claude
+# updated: 2026-12-03 - v1.10: 겹치는 class 가 하나도 없는 기록은 '전' 으로 쓰지 않는다. 그런 기록뿐이면 신규로 분류.
+#   새로 생긴 GNB 메뉴 링크가 디자인변경으로 잡히고 전날 KV 버튼 캡처가 '전' 으로 붙던 문제
 # updated: 2026-12-01 - v1.9: 디자인변경의 '전' 이미지를 가장 닮은 요소(겹치는 class 가 많은 기록)에서 먼저 고른다.
 #   같은 링크에 GNB 1단 메뉴와 펼친 메뉴 카드가 같이 있으면, 1단 메뉴 변경에 펼친 메뉴 캡처가 '전' 으로 붙던 문제
-# updated: 2026-12-01 - v1.8: 맨 위 요약 아래에 제외 키워드 전체 + 기간 안에 뺀 링크(sitecode, 규칙, URL)를
-#   checker 의 MAIL_SUMMARY_FONT_SIZE 크기 회색 표로 적는다 (SHOW_EXCLUDED_LINKS)
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_change_mail — promo_link_checker 가 새로 캡처한 클릭 요소(신규 · 디자인변경)를 모아 메일로 알린다.
@@ -130,6 +130,10 @@ def load_json(path: Path) -> dict:
         return {}
 
 
+def _classes(v: dict) -> set:
+    return set((v.get("design") or {}).get("classes") or [])
+
+
 def _element_score(a: dict, b: dict) -> tuple[int, int]:
     """두 기록이 얼마나 같은 자리의 요소인지: (겹치는 class 수, 메뉴 캡처 여부 일치).
     예: GNB 1단 메뉴(nv00-gnb-v5__l0-menu-link) 와 펼친 메뉴 카드(…l2-highlights-link) 는 0 개가 겹쳐 다른 요소로,
@@ -145,9 +149,14 @@ def _previous(fps: dict, fp: str, first_seen: str) -> dict | None:
     """같은 링크의 직전 디자인 기록. 이번보다 **앞선 날짜**에 처음 기록된 것 중에서 고른다.
     같은 날 기록은 같은 실행에서 함께 발견된 다른 요소(같은 링크의 이미지 카드 · 텍스트 카드 등)라 전으로 보지 않는다.
     같은 링크에 요소가 여러 개면(GNB 1단 메뉴 + 펼친 메뉴 카드 + KV 버튼 등) **이번 요소와 가장 닮은 요소**
-    (_element_score) 를 먼저, 그중 가장 늦은 기록을 고른다. 날짜만 보면 '전' 이 다른 요소의 캡처로 잡혀 비교 이미지가 어긋난다."""
+    (_element_score) 를 먼저, 그중 가장 늦은 기록을 고른다. 날짜만 보면 '전' 이 다른 요소의 캡처로 잡혀 비교 이미지가 어긋난다.
+    둘 다 class 가 있는데 하나도 안 겹치는 기록은 다른 자리의 요소라 '전' 으로 보지 않는다
+    (예: 새로 생긴 GNB 메뉴 링크에 전날 KV 버튼이 붙던 문제). 남는 게 없으면 None, 즉 신규로 본다."""
     cur = fps.get(fp) or {}
+    cur_cls = _classes(cur)
     older = [v for f, v in fps.items() if f != fp and v.get("first_seen", "") < first_seen]
+    if cur_cls:
+        older = [v for v in older if not _classes(v) or _classes(v) & cur_cls]
     return max(older, key=lambda v: (_element_score(v, cur), v.get("first_seen", ""))) if older else None
 
 

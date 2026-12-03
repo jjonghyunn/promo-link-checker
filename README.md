@@ -4,7 +4,7 @@
 결과를 `_daily_report.xlsx` 에 하루 1블록씩 누적하는 도구. 캡처는 **처음 보는 hit 요소, 또는 디자인이
 바뀐 요소가 있을 때만 1회** 찍는다(매일 누적 캡처하지 않음).
 
-- 단일 파일 `promo_link_checker_v1.9.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
+- 단일 파일 `promo_link_checker_v1.10.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
 
 ---
 
@@ -149,19 +149,19 @@ offer
 ## 3. 실행
 
 ```bash
-python promo_link_checker_v1.9.py                    # SITECODES 전체
-python promo_link_checker_v1.9.py --sitecodes ae,hq # 일부 국가만
-python promo_link_checker_v1.9.py --pages home       # 일부 페이지만
-python promo_link_checker_v1.9.py --no-capture       # hit 여도 캡처 안 함
-python promo_link_checker_v1.9.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
-python promo_link_checker_v1.9.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
+python promo_link_checker_v1.10.py                    # SITECODES 전체
+python promo_link_checker_v1.10.py --sitecodes ae,hq # 일부 국가만
+python promo_link_checker_v1.10.py --pages home       # 일부 페이지만
+python promo_link_checker_v1.10.py --no-capture       # hit 여도 캡처 안 함
+python promo_link_checker_v1.10.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
+python promo_link_checker_v1.10.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
 ```
 
 ## 4. 출력
 
 ```
 promo_link_checker/
-├── promo_link_checker_v1.9.py
+├── promo_link_checker_v1.10.py
 ├── README.md
 └── output/
     ├── _daily_report.xlsx            ← 일일 누적 리포트
@@ -286,7 +286,7 @@ promo_link_checker/
 작업명 `promo_link_checker_<캠페인>`, 매일 **09:31 · 12:01**, `pythonw.exe` 직접 실행(콘솔 창 없음):
 
 ```powershell
-$script   = "<운영 폴더>\promo_link_checker_v1.9.py"
+$script   = "<운영 폴더>\promo_link_checker_v1.10.py"
 $action   = New-ScheduledTaskAction -Execute "C:\Python314\pythonw.exe" -Argument "`"$script`"" -WorkingDirectory (Split-Path $script)
 $trigger  = @("09:31", "12:01") | ForEach-Object { $t = New-ScheduledTaskTrigger -Daily -At $_; $t.EndBoundary = "2026-12-10T23:59:59"; $t }
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
@@ -333,6 +333,8 @@ Get-ScheduledTask -TaskName "promo_link_checker_<캠페인>" | Get-ScheduledTask
     checker 가 디자인변경으로 적어도 신규로 본다. 신규: 전은 `— (신규)`.
     같은 링크에 요소가 여럿이면(GNB 1단 메뉴, 펼친 메뉴 카드, KV 버튼 등) **이번 요소와 class 가 가장 많이 겹치는 기록**을 '전' 으로 고른다
     (메뉴를 펼친 캡처끼리, 펼치지 않은 캡처끼리 비교되게). 같으면 가장 늦은 기록.
+    겹치는 class 가 하나도 없는 기록은 다른 자리의 요소라 '전' 으로 쓰지 않는다. 그런 기록뿐이면 신규로 분류한다
+    (새로 생긴 GNB 메뉴 링크에 전날 KV 버튼이 '전' 으로 붙지 않게).
 - **제목**: `<MAIL_SUBJECT_PREFIX>[변경] MM-DD 신규 N · 디자인변경 N (N개 site: …)`. checker 접두를 그대로 쓰므로
   보낸 직후 받은 메일을 `MAIL_MOVE_TO_FOLDER` 로 옮긴다 (늦게 오면 다음 checker 실행 때 같이 옮겨진다).
 
