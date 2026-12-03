@@ -1,9 +1,10 @@
 # promo_change_mail.py
 # 2026-12-03  Jonghyun Park w/ Claude
+# updated: 2026-12-03 - v1.11: 보내기 전 검토. 디자인변경의 전 / 후가 class, 텍스트, 크기, 이미지 유무,
+#   메뉴 캡처 중 REVIEW_MIN_MISMATCH 개 이상 다르면 '비교 확인 필요' 표시 + 본인에게만 [CHECK] 로 보낸다.
+#   확인 후 --no-review 로 팀 발송 (REVIEW_BEFORE_SEND)
 # updated: 2026-12-03 - v1.10: 겹치는 class 가 하나도 없는 기록은 '전' 으로 쓰지 않는다. 그런 기록뿐이면 신규로 분류.
 #   새로 생긴 GNB 메뉴 링크가 디자인변경으로 잡히고 전날 KV 버튼 캡처가 '전' 으로 붙던 문제
-# updated: 2026-12-01 - v1.9: 디자인변경의 '전' 이미지를 가장 닮은 요소(겹치는 class 가 많은 기록)에서 먼저 고른다.
-#   같은 링크에 GNB 1단 메뉴와 펼친 메뉴 카드가 같이 있으면, 1단 메뉴 변경에 펼친 메뉴 캡처가 '전' 으로 붙던 문제
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_change_mail — promo_link_checker 가 새로 캡처한 클릭 요소(신규 · 디자인변경)를 모아 메일로 알린다.
@@ -76,6 +77,18 @@ SCHEDULE_API_EXCLUDE_HEADER: str = "api수기제외"
 # checker 의 EXCLUDE_LINK_KEYWORDS 로 뺀 링크(캠페인 키워드에도 걸린 것)가 기간 안에 있으면 sitecode 별로 적는다.
 # False 면 안 적는다. 기간 안에 제외된 링크가 없으면 줄 자체가 없다.
 SHOW_EXCLUDED_LINKS: bool = True
+
+# ─── 보내기 전 검토 ────────────────────────────────────────────────
+# 디자인변경의 전 / 후 두 기록이 정말 같은 자리의 요소인지 요소 내용으로 확인한다.
+# class, 텍스트, 크기, 이미지 유무, 메뉴 캡처 여부 중 REVIEW_MIN_MISMATCH 개 이상 다르면 의심 쌍.
+# 의심 쌍이 있으면 팀에 보내지 않고 본인에게만 REVIEW_SUBJECT_TAG 제목으로 보낸다 (보낸 기록 안 남김).
+# 확인 후 팀에 보내려면 --no-review 로 다시 실행 (다른 날이면 --day YYYY-MM-DD 도 같이).
+# False 면 검토 결과를 표에 표시만 하고 평소대로 팀에 보낸다.
+REVIEW_BEFORE_SEND: bool = True
+REVIEW_MIN_MISMATCH: int = 2
+# 전 / 후 크기(가로, 세로 각각)가 이 배수 넘게 차이 나면 크기가 다르다고 본다. 0 인 크기는 비교 안 함
+REVIEW_SIZE_RATIO: float = 2.0
+REVIEW_SUBJECT_TAG: str = "[CHECK]"
 
 # ─── 메일 모양 ─────────────────────────────────────────────────────
 # 제목 = checker 의 MAIL_SUBJECT_PREFIX + 아래 꼬리표. checker 접두를 그대로 쓰므로
@@ -158,6 +171,30 @@ def _previous(fps: dict, fp: str, first_seen: str) -> dict | None:
     if cur_cls:
         older = [v for v in older if not _classes(v) or _classes(v) & cur_cls]
     return max(older, key=lambda v: (_element_score(v, cur), v.get("first_seen", ""))) if older else None
+
+
+def review_pair(r: dict) -> list[str]:
+    """디자인변경 행의 전 / 후가 같은 요소인지 요소 내용으로 확인한다. 다른 항목 이름 목록.
+    REVIEW_MIN_MISMATCH 개 미만이면 빈 목록 (텍스트만 바뀐 것처럼 실제 디자인변경일 수 있어서)."""
+    b = r.get("before")
+    if r.get("kind") != "changed" or not b:
+        return []
+    da, db = r.get("design") or {}, b.get("design") or {}
+    out = []
+    ca, cb = set(da.get("classes") or []), set(db.get("classes") or [])
+    if ca and cb and not ca & cb:
+        out.append("class")
+    ta, tb = (da.get("text") or "").strip().lower(), (db.get("text") or "").strip().lower()
+    if ta and tb and ta != tb:
+        out.append("텍스트")
+    sa, sb = list(da.get("size") or [0, 0]), list(db.get("size") or [0, 0])
+    if all(sa) and all(sb) and any(max(x, y) / min(x, y) > REVIEW_SIZE_RATIO for x, y in zip(sa, sb)):
+        out.append("크기")
+    if bool(da.get("images")) != bool(db.get("images")):
+        out.append("이미지 유무")
+    if ("_menu_" in Path(r.get("capture", "")).name) != ("_menu_" in Path(b.get("capture", "")).name):
+        out.append("메뉴 캡처")
+    return out if len(out) >= REVIEW_MIN_MISMATCH else []
 
 
 def collect(state: dict, days: set[str], sent: dict, resend: bool) -> dict[str, list[dict]]:
@@ -447,7 +484,10 @@ def _site_tables(parts, by_site, color, m, esc, td, th, img_html, side_cell) -> 
                              f'<a href="{esc(link, quote=True)}">{esc(r["link"])}</a>')
                 afters.append(_desc(r["design"], r["first_seen"], esc))
                 if r["before"]:
-                    befores.append(_desc(r["before"].get("design") or {}, r["before"].get("first_seen", ""), esc))
+                    note = (f'<br><span style="color:#c60">비교 확인 필요: {esc(", ".join(r["review"]))} 다름</span>'
+                            if r.get("review") else "")
+                    befores.append(_desc(r["before"].get("design") or {}, r["before"].get("first_seen", ""), esc)
+                                   + note)
             kind_new = all(r["kind"] == "new" for r in rows)
             parts.append(f"<tr><td {td}>{esc(page)}</td>"
                          f"<td {td}>{_ITEM_SEP.join(links)}</td>"
@@ -486,6 +526,8 @@ def main() -> int:
     ap.add_argument("--resend", action="store_true", help="보낸 기록과 상관없이 다시 보낸다")
     ap.add_argument("--test", action="store_true",
                     help="본인에게만 [TEST] 제목으로 보내고 보낸 기록은 남기지 않는다 (--resend 포함)")
+    ap.add_argument("--no-review", action="store_true",
+                    help="보내기 전 검토에서 의심 쌍이 나와도 팀에 그대로 보낸다 (본인이 [CHECK] 메일을 확인한 뒤)")
     args = ap.parse_args()
     if args.test:
         global CHANGE_MAIL_TO
@@ -517,6 +559,19 @@ def main() -> int:
         print(f"기간 진행중 · 감지 안 됨 {len(undetected[0])}개: {', '.join(undetected[0]) or '없음'}")
         if undetected[1]:
             print(f"(API 제외 site) 기간 진행중 · 감지 안 됨 {len(undetected[1])}개: {', '.join(undetected[1])}")
+    flagged = []
+    for sc, rows in by_site.items():
+        for r in rows:
+            r["review"] = review_pair(r)
+            if r["review"]:
+                flagged.append((sc, r))
+    if flagged:
+        print(f"🔎 보내기 전 검토: 전 / 후가 다른 요소로 보이는 디자인변경 {len(flagged)}건")
+        for sc, r in flagged:
+            print(f"   {sc} {r['link']}: {', '.join(r['review'])} 다름")
+    else:
+        print("🔎 보내기 전 검토: 문제 없음")
+    hold = bool(flagged) and REVIEW_BEFORE_SEND and not args.no_review and not args.test
     excluded = excluded_links(m, days)
     if excluded:
         print(f"(제외 규칙으로 뺀 링크) {', '.join(excluded)}")
@@ -535,9 +590,15 @@ def main() -> int:
     if args.test:
         # [TEST] 는 checker 접두 뒤에 붙인다 — 제목이 접두로 시작해야 폴더 이동 대상이 된다
         subject = subject.replace(m.MAIL_SUBJECT_PREFIX, m.MAIL_SUBJECT_PREFIX + "[TEST]", 1)
+    if hold:
+        CHANGE_MAIL_TO = ""
+        subject = subject.replace(m.MAIL_SUBJECT_PREFIX, m.MAIL_SUBJECT_PREFIX + REVIEW_SUBJECT_TAG, 1)
+        day_opt = f" --day {days[-1]}" if len(days) == 1 else ""
+        print(f"⏸ 의심 쌍이 있어 팀 발송 보류, 본인에게만 보낸다. 확인 후 팀 발송: "
+              f"python {Path(__file__).name} --no-review{day_opt}")
     to = send(m, subject, body, images)
     print(f"📧 발송 → {to}")
-    if not args.test:
+    if not args.test and not hold:
         now = datetime.now().strftime("%Y-%m-%d %H:%M")
         for rows in by_site.values():
             for r in rows:

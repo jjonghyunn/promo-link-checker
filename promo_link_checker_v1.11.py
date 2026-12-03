@@ -1,9 +1,9 @@
-# promo_link_checker_v1.10.py
+# promo_link_checker_v1.11.py
 # 2026-12-03  Jonghyun Park w/ Claude
+# updated: 2026-12-03 - v1.11: checker 동작 변경 없음. promo_change_mail 에 보내기 전 검토 추가
+#                       (전 / 후가 다른 요소로 보이면 본인에게만 [CHECK] 로 보낸다).
 # updated: 2026-12-03 - v1.10: checker 동작 변경 없음. promo_change_mail 이 겹치는 class 가 없는 기록을
 #                       디자인변경 '전' 으로 쓰지 않고 신규로 분류한다.
-# updated: 2026-12-01 - v1.9: MAIL_MOVE_WAIT_SEC 기본값 60 -> 300. 보낸 첫 hit 메일이 받은편함에 2~3분 뒤 도착해
-#                       폴더로 옮겨지지 않고 남던 문제. promo_change_mail 은 디자인변경 '전' 이미지를 가장 닮은 요소에서 고른다.
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_link_checker — 국가별 홈 · 프로모션(offer) 페이지의 클릭 가능한 요소 중에
