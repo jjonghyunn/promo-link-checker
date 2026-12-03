@@ -86,6 +86,12 @@ KEYWORDS = """
 summer sale
 """
 
+# ─── 제외 키워드 ───────────────────────────────────────────────────
+# KEYWORDS 와 같은 문법 (한 줄 = 규칙 1개, 경로 한 구간 안 AND, 줄 끝 '@sitecode,…' 로 sitecode 한정).
+# 여기 걸리는 링크는 KEYWORDS 가 맞아도 hit 에서 뺀다. 비우면 제외 안 함.
+EXCLUDE_LINK_KEYWORDS = """
+"""
+
 # ─── 대상 국가 ─────────────────────────────────────────────────────
 # 한 줄에 sitecode 하나. 따옴표·쉼표 없이 적는다. '#' 줄·빈 줄은 무시.
 # 2026-09-29 전수 점검(홈 92개 + /offer/): 87개 정상 + ru(/hero-products/) = 88개. 아래 '#' 3개는 offer 페이지 없음. (ge 는 운영 중단 sitecode 라 목록에서 제외)
@@ -212,10 +218,6 @@ TEXT_ATTRIBUTES: list[str] = ["aria-label", "title"]
 # 링크 URL 경로가 이 확장자로 끝나면 키워드가 맞아도 hit 에서 뺀다 (대소문자 무시).
 # 경로에 캠페인명이 들어간 약관·고지 PDF 가 hit 로 잡히는 오탐 방지. 빈 리스트면 제외 안 함.
 EXCLUDE_LINK_EXTENSIONS: list[str] = [".pdf"]
-# 제외 키워드 — KEYWORDS 와 같은 문법 (한 줄 = 규칙 1개, 경로 한 구간 안 AND, 줄 끝 '@sitecode,…' 로 sitecode 한정).
-# 여기 걸리는 링크는 KEYWORDS 가 맞아도 hit 에서 뺀다. 비우면 제외 안 함.
-EXCLUDE_LINK_KEYWORDS = """
-"""
 # "클릭 가능한 요소" 셀렉터
 CLICKABLE_SELECTOR: str = "a[href], area[href]"
 # True 면 GNB/Footer 안 링크는 hit 에서 뺀다 (False = 페이지 전체. 리포트엔 영역 태그가 붙는다)

@@ -55,7 +55,7 @@ summer sale
 | `…/gr/offer/christmas_theater/` | ❌ | **제외 키워드** (`EXCLUDE_LINK_KEYWORDS` 에 `christmas theater @gr` 를 적은 경우) — gr 페이지에서만 제외 |
 
 ### EXCLUDE_LINK_KEYWORDS — 제외 키워드 (v1.6)
-`KEYWORDS` 와 같은 문법(한 줄 = 규칙 1개, 경로 한 구간 안 AND, 줄 끝 `@sitecode` 로 한정). 여기 걸리는 링크는 `KEYWORDS` 가 맞아도 hit 에서 뺀다. 기본값은 빈 값(제외 안 함).
+`KEYWORDS` 와 같은 문법(한 줄 = 규칙 1개, 경로 한 구간 안 AND, 줄 끝 `@sitecode` 로 한정). 코드 상단 `KEYWORDS` 바로 아래, `SITECODES` 위에 있다. 여기 걸리는 링크는 `KEYWORDS` 가 맞아도 hit 에서 뺀다. 기본값은 빈 값(제외 안 함).
 
 ```python
 EXCLUDE_LINK_KEYWORDS = """
