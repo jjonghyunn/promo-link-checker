@@ -4,7 +4,7 @@
 결과를 `_daily_report.xlsx` 에 하루 1블록씩 누적하는 도구. 캡처는 **처음 보는 hit 요소, 또는 디자인이
 바뀐 요소가 있을 때만 1회** 찍는다(매일 누적 캡처하지 않음).
 
-- 단일 파일 `promo_link_checker_v1.12.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
+- 단일 파일 `promo_link_checker_v1.13.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
 
 ---
 
@@ -133,6 +133,21 @@ offer
 - 화면에 떠 있는 Outlook 창(클래식 · 새 Outlook)은 건드리지 않는다. 클래식 Outlook 만 쓰는 PC 에서는 응답 확인이 바로 통과한다.
 - `promo_change_mail.py` 도 같은 방식으로 연결한다.
 
+#### 일정 대비 감지 시점, 랜딩 live 확인 (v1.13)
+첫 hit 메일 맨 위 '발견된 타겟 랜딩 URL' 요약에 sitecode 별로 두 가지를 더 적는다.
+
+- **일정 대비 감지 시점** - `SCHEDULE_XLSX`(운영 중인 일정 Auto 파일)의 `SCHEDULE_SHEET` 에서 sitecode 의 올해 시작(`SCHEDULE_START_COL`), 끝(`SCHEDULE_END_COL`) 날짜를 읽어 감지일과 비교한다. 기간이 여러 구간이면 열을 쉼표로 적는다 (예: 3구간이면 `H,J,L` / `I,K,M` - 가장 이른 시작과 가장 늦은 끝).
+  `일정보다 N일 빠르게 감지` / `시작일 당일 감지` / `시작일보다 N일 늦게 감지` / `일정 종료 후 감지` / `일정 파일에 올해 시작일 없음`.
+  표 위에 어떤 일정 파일 기준인지 적는다 - `SCHEDULE_SOURCE_MARKER`(SCHEDULE_XLSX 와 같은 폴더, 일정 자동화가 마지막으로 반영한 원본 마커 `YYMMDD_HHMM_<원본 파일명>|…`)를 읽어 `일정 대비: 261209 18:15 <원본 파일명> 기반 (운영 일정 파일 <Auto 파일명>)`. 마커를 비우면 Auto 파일명만.
+  검사는 예약 시각에만 돌아서, 검사와 검사 사이에 열린 페이지는 다음 검사에서 잡힌다 (실제 오픈과 최대 하루 차이 - 메일에도 한 줄 적는다).
+- **일정 URL** - `SCHEDULE_URL_COL`(올해 URL, 줄바꿈으로 여러 개) 중 이번에 링크로 못 찾은 것은 표 아래 회색 줄로 적는다. PAGE NAME 을 못 읽었을 때 같은 줄의 `SCHEDULE_PAGENAME_COL` 값을 쓰는 데도 쓴다. 비우면 둘 다 안 함.
+- **랜딩 live 확인** (`LANDING_CHECK`) - 버튼만 먼저 걸리고 랜딩 페이지는 아직 안 열렸을 수 있어, 메일 보내기 직전에 랜딩 URL 을 직접 열어 본다 (sitecode 당 `LANDING_CHECK_MAX_PER_SITE` 개).
+  LIVE 열은 색 점 + 짧은 값: `200` (초록) / `404` 등 HTTP 코드, 또는 HTTP 200 인데 제목에 `LANDING_SOFT404_TITLE_WORDS` 면 `404` (빨강) / `홈 이동` (아직 안 열렸을 수 있음), `다른 페이지`, `확인 실패` (주황). 색은 `MAIL_COLOR_*`.
+- **복사하기 쉬운 표** - 한 행에 sitecode, 랜딩 URL 1개, PAGE NAME. 앞 세 칸은 링크 없는 글자라 드래그하면 같이 복사되고, 엑셀에 붙이면 세 열로 들어간다.
+- **PAGE NAME** - live 확인 때 랜딩 페이지의 AA 페이지명(`LANDING_PAGENAME_JS`, 기본 `s.pageName`)을 읽는다. 쿠키 동의 전에는 값이 없는 사이트(de 등)가 있어 동의를 누른 뒤 `LANDING_PAGENAME_WAIT_MS` 까지 기다린다. 못 읽으면 일정 파일 `SCHEDULE_PAGENAME_COL`(URL 열과 같은 줄 순서) 값에 `(일정)` 을 붙인다. 글자 크기 `MAIL_PAGENAME_FONT_SIZE`.
+- `SCHEDULE_XLSX` 를 비우면 일정 판정 줄은 빠지고, `LANDING_CHECK = False` 면 live 확인을 안 한다.
+- 메일을 팀에 보내기 전에 모양을 보려면 `--test-first-hit-mail <sitecode,...>` - 캡처 기록으로 그 sitecode 의 첫 hit 메일을 다시 만들어 **본인에게만 `[TEST]`** 로 보낸다 (페이지 검사, 기록 변경 없음. 감지일은 캡처 기록의 첫 날짜).
+
 ### 그 외
 - `EXCLUDE_GLOBAL_UI` — `True` 면 GNB/Footer 안 링크는 hit 에서 뺀다. 기본 `False`(페이지 전체)이고,
   리포트에는 `[GNB/Footer]` 태그가 붙어 구분된다.
@@ -159,19 +174,20 @@ offer
 ## 3. 실행
 
 ```bash
-python promo_link_checker_v1.12.py                    # SITECODES 전체
-python promo_link_checker_v1.12.py --sitecodes ae,hq # 일부 국가만
-python promo_link_checker_v1.12.py --pages home       # 일부 페이지만
-python promo_link_checker_v1.12.py --no-capture       # hit 여도 캡처 안 함
-python promo_link_checker_v1.12.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
-python promo_link_checker_v1.12.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
+python promo_link_checker_v1.13.py                    # SITECODES 전체
+python promo_link_checker_v1.13.py --sitecodes ae,hq # 일부 국가만
+python promo_link_checker_v1.13.py --pages home       # 일부 페이지만
+python promo_link_checker_v1.13.py --no-capture       # hit 여도 캡처 안 함
+python promo_link_checker_v1.13.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
+python promo_link_checker_v1.13.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
+python promo_link_checker_v1.13.py --test-first-hit-mail de,br  # 첫 hit 메일 모양만 본인에게 [TEST] 로 (검사 안 함)
 ```
 
 ## 4. 출력
 
 ```
 promo_link_checker/
-├── promo_link_checker_v1.12.py
+├── promo_link_checker_v1.13.py
 ├── README.md
 └── output/
     ├── _daily_report.xlsx            ← 일일 누적 리포트
@@ -296,7 +312,7 @@ promo_link_checker/
 작업명 `promo_link_checker_<캠페인>`, 매일 **09:31 · 12:01**, `pythonw.exe` 직접 실행(콘솔 창 없음):
 
 ```powershell
-$script   = "<운영 폴더>\promo_link_checker_v1.12.py"
+$script   = "<운영 폴더>\promo_link_checker_v1.13.py"
 $action   = New-ScheduledTaskAction -Execute "C:\Python314\pythonw.exe" -Argument "`"$script`"" -WorkingDirectory (Split-Path $script)
 $trigger  = @("09:31", "12:01") | ForEach-Object { $t = New-ScheduledTaskTrigger -Daily -At $_; $t.EndBoundary = "2026-12-10T23:59:59"; $t }
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew

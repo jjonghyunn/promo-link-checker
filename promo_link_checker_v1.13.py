@@ -1,9 +1,10 @@
-# promo_link_checker_v1.12.py
+# promo_link_checker_v1.13.py
 # 2026-12-09  Jonghyun Park w/ Claude
+# updated: 2026-12-09 - v1.13: 첫 hit 메일 맨 위 요약을 표로 바꿨다 (SITECODE, LANDING URL, PAGE NAME, LIVE, 감지일 / 일정 대비).
+#                       일정 엑셀(SCHEDULE_*)의 시작, 끝 날짜와 감지일을 비교하고, 메일 보내기 직전에 랜딩 URL 을 열어
+#                       HTTP 상태, 홈 이동 여부와 AA 페이지명을 읽는다 (LANDING_CHECK). --test-first-hit-mail 로 본인에게만 미리보기.
 # updated: 2026-12-09 - v1.12: Outlook 연결 전 응답 확인 (_outlook_app). 멈춘 창 없는 OUTLOOK.EXE 때문에
 #                       메일 단계에서 끝없이 기다리던 문제 수정. 클래식 Outlook, 새 Outlook 둘 다 지원.
-# updated: 2026-12-03 - v1.11: checker 동작 변경 없음. promo_change_mail 에 보내기 전 검토 추가
-#                       (전 / 후가 다른 요소로 보이면 본인에게만 [CHECK] 로 보낸다).
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_link_checker — 국가별 홈 · 프로모션(offer) 페이지의 클릭 가능한 요소 중에
@@ -354,6 +355,44 @@ MAIL_SUMMARY_FONT_SIZE: str = "8.5pt"
 # 본문에 넣는 캡처 이미지 가로폭(px) / sitecode 당 넣을 캡처 최대 장수 (넘는 건 경로만 적는다)
 MAIL_INLINE_IMAGE_WIDTH: int = 700
 MAIL_MAX_IMAGES_PER_SITE: int = 3
+
+# ─── 첫 hit 메일: 일정 대비 감지 시점 ──────────────────────────────────
+# 캠페인 일정 엑셀(운영 중인 Auto 파일)에서 sitecode 의 올해 시작 · 끝 날짜를 읽어 감지일과 비교한다
+# (일정보다 빠름 / 시작일 당일 / 늦게 감지 / 종료 후 감지). 일정 URL 열이 있으면 발견한 랜딩 URL 과도 대조한다.
+# SCHEDULE_XLSX 를 비우면 이 줄을 안 적는다. 열은 엑셀 열 문자 (URL 열은 비워도 된다).
+SCHEDULE_XLSX: str = ""
+SCHEDULE_SHEET: str = "MASTER"
+SCHEDULE_HEADER_ROW: int = 4                   # "Site Code" 머리글이 있는 행
+SCHEDULE_SITE_HEADER: str = "Site Code"
+# 올해 Start / End Date 열. 기간이 여러 구간이면 쉼표로 (예: "H,J,L" / "I,K,M") - 가장 이른 시작, 가장 늦은 끝을 쓴다
+SCHEDULE_START_COL: str = "H"
+SCHEDULE_END_COL: str = "I"
+SCHEDULE_URL_COL: str = "O"                    # 올해 URL (줄바꿈으로 여러 개). 비우면 URL 대조 안 함
+SCHEDULE_PAGENAME_COL: str = "P"               # 올해 Page Name (URL 열과 같은 줄 순서). 랜딩에서 못 읽으면 이 값을 쓴다
+# 일정 자동화가 Auto 파일에 마지막으로 반영한 원본(법인별 일정 파일) 마커 — SCHEDULE_XLSX 와 같은 폴더의 파일명.
+# 내용 'YYMMDD_HHMM_<원본 파일명>|…' 을 메일에 '일정 기준: YYMMDD HH:MM <원본 파일명>' 으로 적는다. 비우면 Auto 파일명만 적는다
+SCHEDULE_SOURCE_MARKER: str = ""
+# 원본 파일에서 날짜가 있는 곳 (메일의 일정 기준 문구 끝에 붙인다). 비우면 안 붙인다
+SCHEDULE_SOURCE_DESC: str = ""
+
+# ─── 첫 hit 메일: 타겟 랜딩 페이지 live 확인 ────────────────────────────
+# 버튼만 먼저 걸리고 랜딩 페이지는 아직 404 · 홈 리다이렉트일 수 있어, 메일 보내기 전에 발견한 랜딩 URL 을 직접 열어 본다.
+LANDING_CHECK: bool = True
+LANDING_CHECK_MAX_PER_SITE: int = 10           # sitecode 당 확인할 랜딩 URL 최대 개수
+LANDING_CHECK_TIMEOUT_MS: int = 45_000
+# 페이지 제목에 이 말이 들어 있으면 HTTP 200 이어도 404 페이지로 본다 (소문자 비교)
+LANDING_SOFT404_TITLE_WORDS: tuple[str, ...] = ("404", "page not found", "not found")
+# 랜딩 페이지의 AA 페이지명을 읽는 JS 와 기다리는 시간. 쿠키 동의 전에는 값이 없는 사이트(de 등)가 있어 동의를 누른 뒤 읽는다
+LANDING_PAGENAME_JS: str = "() => window.s && s.pageName"
+LANDING_PAGENAME_WAIT_MS: int = 10_000
+# 첫 hit 메일 요약 표 색 (정상 / 주의 / 문제 / 보조 글자 / 줄 구분선)
+MAIL_COLOR_OK: str = "#15803d"
+MAIL_COLOR_WARN: str = "#b45309"
+MAIL_COLOR_BAD: str = "#b91c1c"
+MAIL_COLOR_MUTED: str = "#6b7280"
+MAIL_COLOR_LINE: str = "#e5e7eb"
+# 요약 표 PAGE NAME 글자 크기 (작게)
+MAIL_PAGENAME_FONT_SIZE: str = "6.5pt"
 
 # ─── 브라우저 ──────────────────────────────────────────────────────
 MAX_WORKERS: int = 4
@@ -1662,29 +1701,215 @@ def _excluded_html(excluded: list[dict]) -> str:
     return "".join(out)
 
 
+def _landing_links(rows: list[dict]) -> list[str]:
+    """결과 행들의 매칭 링크(타겟 랜딩 URL)를 중복 없이 순서대로."""
+    seen: list[str] = []
+    for row in rows:
+        for ln in (row.get("links") or "").split("\n"):
+            link = ln.strip().partition(" ")[0]
+            if link.startswith("http") and link not in seen:
+                seen.append(link)
+    return seen
+
+
+def load_schedule() -> dict[str, dict]:
+    """일정 엑셀 → {sitecode: {"start", "end", "urls": [..], "names": {url키: Page Name}}}. 못 읽으면 빈 dict."""
+    if not SCHEDULE_XLSX.strip():
+        return {}
+    try:
+        import openpyxl
+        from openpyxl.utils import column_index_from_string as col
+        wb = openpyxl.load_workbook(SCHEDULE_XLSX, read_only=True, data_only=True)
+        rows = list(wb[SCHEDULE_SHEET].iter_rows(min_row=SCHEDULE_HEADER_ROW, values_only=True))
+        wb.close()
+    except Exception as e:
+        logger.warning("⚠️ 일정 엑셀을 못 읽어 일정 대비 판정을 뺀다 — %s", str(e)[:200])
+        return {}
+    header = [str(c).strip() if c is not None else "" for c in rows[0]]
+    if SCHEDULE_SITE_HEADER not in header:
+        logger.warning("⚠️ 일정 엑셀에 '%s' 머리글이 없어 일정 대비 판정을 뺀다.", SCHEDULE_SITE_HEADER)
+        return {}
+    si = header.index(SCHEDULE_SITE_HEADER)
+    cols = lambda spec: [col(c.strip()) - 1 for c in spec.split(",") if c.strip()]
+    s_cols, e_cols = cols(SCHEDULE_START_COL), cols(SCHEDULE_END_COL)
+    u_i = col(SCHEDULE_URL_COL) - 1 if SCHEDULE_URL_COL.strip() else None
+    n_i = col(SCHEDULE_PAGENAME_COL) - 1 if SCHEDULE_PAGENAME_COL.strip() else None
+    cell = lambda r, i: r[i] if i is not None and i < len(r) else None
+    as_date = lambda v: v.date() if isinstance(v, datetime) else None
+    out: dict[str, dict] = {}
+    for r in rows[1:]:
+        sc = str(cell(r, si) or "").strip().lower()
+        if not sc or sc in out:
+            continue
+        raw_urls = [u.strip() for u in str(cell(r, u_i) or "").split("\n")]
+        raw_names = [n.strip() for n in str(cell(r, n_i) or "").split("\n")]
+        urls = [u for u in raw_urls if u.startswith("http")]
+        names = {_url_key(u): (raw_names[k] if k < len(raw_names) else "")
+                 for k, u in enumerate(raw_urls) if u.startswith("http")}
+        starts = [d for d in (as_date(cell(r, i)) for i in s_cols) if d]
+        ends = [d for d in (as_date(cell(r, i)) for i in e_cols) if d]
+        out[sc] = {"start": min(starts, default=None), "end": max(ends, default=None), "urls": urls, "names": names}
+    return out
+
+
+def schedule_source_label() -> str:
+    """메일에 적을 일정 기준 — '261209 18:15 <원본 파일명> 기반 (Auto 파일명)'. 일정 파일이 없으면 빈 문자열."""
+    if not SCHEDULE_XLSX.strip():
+        return ""
+    auto = Path(SCHEDULE_XLSX).name
+    if SCHEDULE_SOURCE_MARKER.strip():
+        try:
+            raw = (Path(SCHEDULE_XLSX).parent / SCHEDULE_SOURCE_MARKER).read_text(encoding="utf-8").strip()
+            name = raw.split("|", 1)[0]
+            m = re.match(r"^(\d{6})_(\d{2})(\d{2})_(.+)$", name)
+            src = f"{m.group(1)} {m.group(2)}:{m.group(3)} {m.group(4)}" if m else name
+            if src:
+                where = f" {SCHEDULE_SOURCE_DESC.strip()}" if SCHEDULE_SOURCE_DESC.strip() else ""
+                return f"{src}{where} 기반 (운영 일정 파일 {auto})"
+        except OSError as e:
+            logger.info("일정 원본 마커를 못 읽음: %s", e)
+    return f"운영 일정 파일 {auto} 기준"
+
+
+def schedule_verdict(info: dict | None, detected: str) -> tuple[str, str]:
+    """(판정 문구, 색). detected = 감지일 YYYY-MM-DD."""
+    if not info or not info.get("start"):
+        return "일정 파일에 올해 시작일 없음", MAIL_COLOR_MUTED
+    d = datetime.strptime(detected, "%Y-%m-%d").date()
+    s, e = info["start"], info.get("end")
+    period = f"일정 {s:%m/%d} ~ {e:%m/%d}" if e else f"일정 시작 {s:%m/%d}"
+    if d < s:
+        return f"일정보다 {(s - d).days}일 빠르게 감지 ({period})", MAIL_COLOR_WARN
+    if d == s:
+        return f"시작일 당일 감지 ({period})", MAIL_COLOR_OK
+    if e and d > e:
+        return f"일정 종료 후 감지, 종료 {(d - e).days}일 뒤 ({period})", MAIL_COLOR_BAD
+    return f"시작일보다 {(d - s).days}일 늦게 감지 ({period})", MAIL_COLOR_BAD
+
+
+def _url_key(url: str) -> str:
+    p = urlparse(url)
+    return (p.netloc or "").lower().removeprefix("www.") + p.path.rstrip("/").lower()
+
+
+def check_landings(urls: list[str]) -> dict[str, tuple[str, str, str]]:
+    """랜딩 URL 을 열어 {url: (짧은 상태, 색, AA 페이지명)}. 브라우저를 못 띄우면 빈 dict."""
+    out: dict[str, tuple[str, str, str]] = {}
+    if not urls:
+        return out
+    try:
+        pw = sync_playwright().start()
+    except Exception as e:
+        logger.warning("⚠️ 랜딩 live 확인 생략 — 브라우저 시작 실패: %s", str(e)[:200])
+        return out
+    try:
+        kwargs = {"headless": True}
+        if BROWSER_CHANNEL:
+            kwargs["channel"] = BROWSER_CHANNEL
+        browser = pw.chromium.launch(**kwargs)
+        for url in urls:
+            ctx_kw = {"locale": BROWSER_LOCALE, "viewport": BROWSER_VIEWPORT}
+            if BROWSER_USER_AGENT:
+                ctx_kw["user_agent"] = BROWSER_USER_AGENT
+            ctx = browser.new_context(**ctx_kw)
+            page = ctx.new_page()
+            try:
+                resp = page.goto(url, wait_until="domcontentloaded", timeout=LANDING_CHECK_TIMEOUT_MS)
+                status = resp.status if resp else None
+                final = page.url
+                title = (page.title() or "").lower()
+                if status is not None and status >= 400:
+                    out[url] = (str(status), MAIL_COLOR_BAD, "")
+                elif not _same_page(url, final):
+                    home = len(urlparse(final).path.strip("/").split("/")) <= 1
+                    out[url] = ("홈 이동" if home else "다른 페이지", MAIL_COLOR_WARN, "")
+                elif any(w in title for w in LANDING_SOFT404_TITLE_WORDS):
+                    out[url] = ("404", MAIL_COLOR_BAD, "")
+                else:
+                    _dismiss_cookie_popup(page, url)
+                    name = ""
+                    try:
+                        page.wait_for_function(LANDING_PAGENAME_JS, timeout=LANDING_PAGENAME_WAIT_MS)
+                        name = str(page.evaluate(LANDING_PAGENAME_JS) or "")
+                    except Exception:
+                        pass
+                    out[url] = (str(status or "OK"), MAIL_COLOR_OK, name)
+            except Exception as e:
+                logger.info("랜딩 확인 실패 %s: %s", url, str(e).splitlines()[0][:120])
+                out[url] = ("확인 실패", MAIL_COLOR_WARN, "")
+            finally:
+                ctx.close()
+        browser.close()
+    except Exception as e:
+        logger.warning("⚠️ 랜딩 live 확인 중 오류 — %s", str(e)[:200])
+    finally:
+        pw.stop()
+    return out
+
+
 def _first_hit_html(first_hits: dict[str, list[dict]],
-                    excluded: list[dict] | None = None) -> tuple[str, list[tuple[str, Path]]]:
-    """메일 본문 HTML 과 인라인으로 넣을 이미지 [(content-id, 경로)] 를 만든다. first_hits = {sitecode: [결과 행, ...]}"""
+                    excluded: list[dict] | None = None,
+                    detected: dict[str, str] | None = None) -> tuple[str, list[tuple[str, Path]]]:
+    """메일 본문 HTML 과 인라인으로 넣을 이미지 [(content-id, 경로)] 를 만든다. first_hits = {sitecode: [결과 행, ...]}
+    detected = {sitecode: 감지일 YYYY-MM-DD} (없으면 오늘)."""
     esc = html.escape
+    today = datetime.now().strftime("%Y-%m-%d")
+    detected = detected or {}
     parts = ['<div style="font-family:Segoe UI,Malgun Gothic,sans-serif;font-size:10.5pt">',
              f"<p>지금까지 hit 가 없던 sitecode <b>{len(first_hits)}개</b>에서 타겟 링크가 처음 발견됐습니다.</p>"]
-    # 맨 위 요약 — sitecode 별 타겟 랜딩 URL(매칭 링크)만 중복 없이 모아 작은 글씨로
+    links_by_site = {sc: _landing_links(first_hits[sc]) for sc in first_hits}
+    schedule = load_schedule()
+    live: dict[str, tuple[str, str]] = {}
+    if LANDING_CHECK:
+        targets = [u for sc in sorted(links_by_site) for u in links_by_site[sc][:LANDING_CHECK_MAX_PER_SITE]]
+        live = check_landings(list(dict.fromkeys(targets)))
+    # 맨 위 요약 — 한 행 = sitecode + 랜딩 URL 1개. 앞 두 칸(sitecode, URL)은 링크 없는 글자라
+    # 두 칸을 드래그하면 sitecode 와 URL 이 한 번에 복사된다 (엑셀에 붙이면 두 열). 열어 보기는 끝 칸 '열기'.
     summary: list[str] = []
+    missing: list[str] = []
+    font = "font-family:Segoe UI,Malgun Gothic,sans-serif"
+    mono = "font-family:Consolas,Menlo,monospace"
+    cell = f"padding:7px 16px 7px 0;border-bottom:1px solid {MAIL_COLOR_LINE};vertical-align:top;{font}"
+    dot = lambda c, s: (f'<span style="color:{c}">&#9679;</span>&nbsp;<span style="color:#111827">{esc(s)}</span>'
+                        if s else "")
     for sc in sorted(first_hits):
-        seen: list[str] = []
-        for row in first_hits[sc]:
-            for ln in (row.get("links") or "").split("\n"):
-                link = ln.strip().partition(" ")[0]
-                if link.startswith("http") and link not in seen:
-                    seen.append(link)
-        for link in seen:
-            summary.append(f'<tr><td style="padding:0 10px 0 0;vertical-align:top"><b>{esc(sc)}</b></td>'
-                           f'<td><a href="{esc(link, quote=True)}">{esc(link)}</a></td></tr>')
+        info = schedule.get(sc)
+        det = detected.get(sc, today)
+        verdict, color = schedule_verdict(info, det) if SCHEDULE_XLSX.strip() else ("", MAIL_COLOR_MUTED)
+        for link in links_by_site[sc]:
+            state, scolor, pname = live.get(link, ("", MAIL_COLOR_MUTED, ""))
+            from_sched = not pname and bool((info or {}).get("names", {}).get(_url_key(link)))
+            pname = pname or (info or {}).get("names", {}).get(_url_key(link), "")
+            summary.append(
+                f'<tr><td style="{cell};{mono};font-weight:600;color:#111827">{esc(sc)}</td>'
+                f'<td style="{cell};{mono};color:#374151">{esc(link)}</td>'
+                f'<td style="{cell};{mono};font-size:{MAIL_PAGENAME_FONT_SIZE};color:{MAIL_COLOR_MUTED}">'
+                f'{esc(pname)}{" (일정)" if from_sched else ""}</td>'
+                f'<td style="{cell};white-space:nowrap">{dot(scolor, state)}</td>'
+                f'<td style="{cell}"><span style="color:{MAIL_COLOR_MUTED}">{esc(det[5:].replace("-", "/"))}</span>'
+                f'&nbsp;&nbsp;<span style="color:{color}">{esc(verdict)}</span></td></tr>')
+        found = {_url_key(u) for u in links_by_site[sc]}
+        missing += [f"{esc(sc)} {esc(u)}" for u in (info or {}).get("urls", []) if _url_key(u) not in found]
     if summary:
-        parts.append(f'<div style="font-size:{MAIL_SUMMARY_FONT_SIZE};margin:4px 0 14px;padding:6px 8px;'
-                     f'background:#f6f6f6;border-left:3px solid #c00"><b>발견된 타겟 랜딩 URL</b>'
-                     f'<table style="font-size:{MAIL_SUMMARY_FONT_SIZE};border-collapse:collapse;margin-top:3px">'
-                     + "".join(summary) + "</table></div>")
+        th = (f"padding:0 16px 6px 0;border-bottom:1px solid #d1d5db;text-align:left;font-weight:600;"
+              f"font-size:8pt;color:{MAIL_COLOR_MUTED};letter-spacing:.04em;{font}")
+        head = "".join(f'<th style="{th}">{h}</th>' for h in
+                       ("SITECODE", "LANDING URL", "PAGE NAME", "LIVE", "감지일 / 일정 대비"))
+        note = f'margin-top:6px;color:{MAIL_COLOR_MUTED};font-size:8pt;{font}'
+        parts.append(
+            f'<div style="margin:6px 0 22px;{font}">'
+            f'<div style="font-size:11.5pt;font-weight:600;color:#111827">발견된 타겟 랜딩 URL</div>'
+            f'<div style="font-size:8.5pt;color:{MAIL_COLOR_MUTED};margin:2px 0 10px">'
+            + (f"일정 대비: {esc(schedule_source_label())}. " if schedule else "")
+            + "SITECODE 부터 PAGE NAME 까지 드래그하면 같이 복사됩니다.</div>"
+            + f'<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:{MAIL_SUMMARY_FONT_SIZE}">'
+            + f"<tr>{head}</tr>" + "".join(summary) + "</table>"
+            + (f'<div style="{note}">일정 URL 중 이번에 링크로 못 찾음: ' + ", ".join(missing) + "</div>"
+               if missing else "")
+            + (f'<div style="{note}">감지일은 이 도구가 처음 찾은 날입니다. 검사는 예약 시각에만 돌아서, '
+               "검사 사이에 열린 페이지는 다음 검사에서 잡힙니다 (실제 오픈과 최대 하루 차이). "
+               "LIVE 는 메일을 보내기 직전에 랜딩 URL 을 직접 열어 본 HTTP 결과 (홈 이동 = 아직 안 열렸을 수 있음), PAGE NAME 은 그때 읽은 AA 페이지명입니다 ((일정) = 못 읽어서 일정 파일 값).</div>" if schedule or live else "")
+            + "</div>")
     parts.append(_excluded_html(excluded or []))
     images: list[tuple[str, Path]] = []
     for sc in sorted(first_hits):
@@ -1737,19 +1962,22 @@ def _outlook_self_address(ns) -> str:
 
 
 def send_first_hit_mail(first_hits: dict[str, list[dict]], subject_tag: str = "",
-                        excluded: list[dict] | None = None) -> bool:
-    """처음 hit 된 sitecode 알림 메일을 보낸다. 실패하면 경고만 남기고 False."""
+                        excluded: list[dict] | None = None, detected: dict[str, str] | None = None,
+                        to_self: bool = False) -> bool:
+    """처음 hit 된 sitecode 알림 메일을 보낸다. 실패하면 경고만 남기고 False.
+    to_self = 본인에게만 (테스트용)."""
     try:
         import win32com.client
     except ImportError:
         logger.warning("⚠️ 메일 알림 생략 — pywin32 가 없습니다 (`pip install pywin32`).")
         return False
     try:
+        # 랜딩 live 확인(브라우저)을 먼저 끝내고 Outlook 에 연결한다
+        body, images = _first_hit_html(first_hits, excluded, detected)
         outlook = _outlook_app()
         ns = outlook.GetNamespace("MAPI")
-        body, images = _first_hit_html(first_hits, excluded)
         mail = outlook.CreateItem(_OL_MAIL_ITEM)
-        mail.To = MAIL_TO.strip() or _outlook_self_address(ns)
+        mail.To = _outlook_self_address(ns) if to_self else (MAIL_TO.strip() or _outlook_self_address(ns))
         mail.Subject = (f"{MAIL_SUBJECT_PREFIX}{subject_tag} 첫 hit {len(first_hits)}개 site: "
                         f"{', '.join(sorted(first_hits))}")
         mail.HTMLBody = body
@@ -2183,6 +2411,38 @@ def _setup_logging(debug: bool) -> None:
         logger.setLevel(logging.DEBUG)
 
 
+def first_hits_from_state(sitecodes: list[str]) -> tuple[dict[str, list[dict]], dict[str, str]]:
+    """테스트용 — 캡처 기록에서 그 sitecode 의 hit 행과 첫 감지일을 다시 만든다 (페이지 재검사 없음)."""
+    state = load_capture_state()
+    rules = parse_keyword_rules()
+    hits: dict[str, list[dict]] = {}
+    detected: dict[str, str] = {}
+    for key, bucket in state.items():
+        sc, _, page_key = key.partition("|")
+        if sc not in sitecodes or not bucket:
+            continue
+        links, shots, kws, days = [], [], [], []
+        for ekey, fps in bucket.items():
+            link = ekey if ekey.startswith("http") else "https://" + ekey
+            infos = list(fps.values())
+            text = next((i["design"].get("text") for i in infos if (i.get("design") or {}).get("text")), "")
+            links.append(f"{link}  ({text[:50]})" if text else link)
+            for i in infos:
+                days.append(i.get("first_seen", ""))
+                if i.get("capture") and i["capture"] not in shots:
+                    shots.append(i["capture"])
+            for k in match_rules(link, rules_for_site(rules, sc)):
+                if k not in kws:
+                    kws.append(k)
+        hits.setdefault(sc, []).append({"sitecode": sc, "page": page_key, "url": build_url(sc, page_key),
+                                        "final_url": "", "keywords": ", ".join(kws), "links": "\n".join(links),
+                                        "capture": shots[0] if shots else "", "more_captures": "\n".join(shots[1:])})
+        d = min(x for x in days if x) if any(days) else ""
+        if d and (sc not in detected or d < detected[sc]):
+            detected[sc] = d
+    return hits, detected
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="홈·프로모션(offer) 페이지에 타겟 캠페인 링크가 있는지 매일 확인합니다.")
     parser.add_argument("--sitecodes", default=None, help="쉼표 구분 sitecode (예: ae,hq). 미지정 시 SITECODES 전체")
@@ -2191,9 +2451,21 @@ def main() -> None:
     parser.add_argument("--no-mail", action="store_true", help="처음 hit 된 sitecode 가 있어도 메일을 보내지 않음")
     parser.add_argument("--debug", action="store_true", help="진단 로그")
     parser.add_argument("--run-date", default=None, help=argparse.SUPPRESS)   # 리포트 날짜 블록 테스트용 (MMDD)
+    parser.add_argument("--test-first-hit-mail", default=None, metavar="SITES",
+                        help="쉼표 구분 sitecode 의 첫 hit 메일을 캡처 기록으로 다시 만들어 본인에게만 [TEST] 로 보냄 (검사 안 함)")
     args = parser.parse_args()
 
     _setup_logging(args.debug)
+    if args.test_first_hit_mail:
+        sites = [s.strip().lower() for s in args.test_first_hit_mail.split(",") if s.strip()]
+        hits, detected = first_hits_from_state(sites)
+        missing = [s for s in sites if s not in hits]
+        if missing:
+            logger.info("ℹ️ 캡처 기록이 없어 뺀 sitecode: %s", ", ".join(missing))
+        if not hits:
+            raise SystemExit(1)
+        ok = send_first_hit_mail(hits, subject_tag="[TEST]", detected=detected, to_self=True)
+        raise SystemExit(0 if ok else 1)
     all_sitecodes = parse_sitecodes()
     if args.sitecodes:
         requested = [s.strip().lower() for s in args.sitecodes.split(",") if s.strip()]
