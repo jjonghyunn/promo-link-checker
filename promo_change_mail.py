@@ -1,10 +1,10 @@
 # promo_change_mail.py
-# 2026-12-03  Jonghyun Park w/ Claude
+# 2026-12-09  Jonghyun Park w/ Claude
+# updated: 2026-12-09 - v1.12: Outlook 연결 전 응답 확인 (_outlook_app). 창 없는 OUTLOOK.EXE 가 멈춰 있으면
+#   그 프로세스만 종료 후 재시도한다 (새 Outlook 사용 PC 에서 CreateItem 이 '호출 거부' 로 실패하던 문제).
 # updated: 2026-12-03 - v1.11: 보내기 전 검토. 디자인변경의 전 / 후가 class, 텍스트, 크기, 이미지 유무,
 #   메뉴 캡처 중 REVIEW_MIN_MISMATCH 개 이상 다르면 '비교 확인 필요' 표시 + 본인에게만 [CHECK] 로 보낸다.
 #   확인 후 --no-review 로 팀 발송 (REVIEW_BEFORE_SEND)
-# updated: 2026-12-03 - v1.10: 겹치는 class 가 하나도 없는 기록은 '전' 으로 쓰지 않는다. 그런 기록뿐이면 신규로 분류.
-#   새로 생긴 GNB 메뉴 링크가 디자인변경으로 잡히고 전날 KV 버튼 캡처가 '전' 으로 붙던 문제
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_change_mail — promo_link_checker 가 새로 캡처한 클릭 요소(신규 · 디자인변경)를 모아 메일로 알린다.
@@ -118,6 +118,41 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 _VERSION_RE = re.compile(r"_v(\d+)\.(\d+)\.py$")
 _KIND_COLORS = {"new": "#c00", "changed": "#06c"}
 _ITEM_SEP = '<hr style="border:0;border-top:1px dashed #ccc">'
+
+
+# ── Outlook 연결 (2026-12-09) ─────────────────────────────────
+# 화면에서 쓰는 새 Outlook(olk.exe)은 COM 을 지원하지 않아, 이 스크립트는 창 없는 클래식
+# OUTLOOK.EXE(-Embedding)를 백그라운드로 띄워 쓴다. 이게 멈추면 Dispatch 가 끝없이 기다리므로
+# 별도 프로세스로 먼저 응답을 확인하고, 시간 안에 답이 없으면 창 없는 OUTLOOK.EXE 만 종료 후 재시도한다.
+# 클래식 Outlook 만 쓰는 PC 에서도 그대로 동작한다 (응답 확인이 바로 통과).
+OUTLOOK_PROBE_TIMEOUT_SEC = 180     # 응답 확인 대기 (다른 스크립트의 긴 검색과 겹쳐도 오판하지 않게 넉넉히)
+OUTLOOK_RESTART_WAIT_SEC = 15       # 종료 후 다시 띄우기 전 대기
+
+
+def _outlook_app():
+    import subprocess, sys as _sys, time as _time, win32com.client as _w
+    exe = _sys.executable
+    if exe.lower().endswith("pythonw.exe"):
+        exe = exe[:-len("pythonw.exe")] + "python.exe"
+    probe = ('import win32com.client as w; '
+             'print(w.Dispatch("Outlook.Application").GetNamespace("MAPI").GetDefaultFolder(6).Name)')
+    for attempt in (1, 2):
+        try:
+            r = subprocess.run([exe, "-c", probe], timeout=OUTLOOK_PROBE_TIMEOUT_SEC,
+                               capture_output=True, creationflags=0x08000000)
+            if r.returncode == 0 and r.stdout.strip():
+                return _w.Dispatch("Outlook.Application")
+            reason = "오류: " + r.stderr.decode("utf-8", "replace").strip()[-200:]
+        except subprocess.TimeoutExpired:
+            reason = f"{OUTLOOK_PROBE_TIMEOUT_SEC}초 응답 없음"
+        print(f"⚠ Outlook 확인 실패 ({attempt}회차, {reason}) → 창 없는 OUTLOOK.EXE 재시작")
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name='OUTLOOK.EXE'\" | "
+              "Where-Object { $_.CommandLine -match '-Embedding' } | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                       capture_output=True, timeout=60, creationflags=0x08000000)
+        _time.sleep(OUTLOOK_RESTART_WAIT_SEC)
+    raise RuntimeError("Outlook 연결 실패: 창 없는 OUTLOOK.EXE 를 재시작해도 응답 없음")
 
 
 def load_checker():
@@ -503,7 +538,7 @@ def _site_tables(parts, by_site, color, m, esc, td, th, img_html, side_cell) -> 
 
 def send(m, subject: str, body: str, images: list[tuple[str, Path]]) -> str:
     import win32com.client
-    outlook = win32com.client.Dispatch("Outlook.Application")
+    outlook = _outlook_app()
     ns = outlook.GetNamespace("MAPI")
     mail = outlook.CreateItem(m._OL_MAIL_ITEM)
     mail.To = CHANGE_MAIL_TO.strip() or m._outlook_self_address(ns)

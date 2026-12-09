@@ -1,10 +1,10 @@
 # promo_link_checker  
-<sub>2026-12-01  Jonghyun Park w/ Claude</sub>  
+<sub>2026-12-09  Jonghyun Park w/ Claude</sub>  
 국가별 **home · 프로모션(offer) 페이지의 클릭 가능한 요소** 중에 타겟 캠페인 링크가 걸려 있는지 매일 확인하고,
 결과를 `_daily_report.xlsx` 에 하루 1블록씩 누적하는 도구. 캡처는 **처음 보는 hit 요소, 또는 디자인이
 바뀐 요소가 있을 때만 1회** 찍는다(매일 누적 캡처하지 않음).
 
-- 단일 파일 `promo_link_checker_v1.11.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
+- 단일 파일 `promo_link_checker_v1.12.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
 
 ---
 
@@ -12,7 +12,8 @@
 
 - Windows / Python 3.10+ / Chrome 설치
 - `pip install playwright openpyxl`
-- 메일 알림(`MAIL_ON_FIRST_HIT`)을 켤 때만: `pip install pywin32` + Outlook 데스크톱 앱
+- 메일 알림(`MAIL_ON_FIRST_HIT`)을 켤 때만: `pip install pywin32` + 클래식 Outlook 데스크톱 앱 설치
+  (화면에서는 새 Outlook 을 써도 된다. 아래 "Outlook 연결" 참조)
 - 영역 이미지 해시(`IMAGE_HASH_MODE`, 기본 `log`)용: `pip install pillow`. 없으면 경고만 남기고 해시를 건너뛴다
 - `python -m playwright install chromium` (최초 1회)
 
@@ -123,6 +124,15 @@ offer
 - 메일 발송이 실패해도 경고 로그만 남고 검사 · 리포트에는 영향이 없다. 단 기록은 이미 남으므로 그 sitecode 는 다시 알리지 않는다
   (`--no-mail` 로 돌린 실행에서 처음 hit 된 경우도 같다) — 로그의 `새로 캡처` 줄로 확인한다.
 
+#### Outlook 연결 — 클래식 · 새 Outlook 공통 (v1.12)
+- 새 Outlook 은 COM 을 지원하지 않는다. 그래서 스크립트는 **창 없는 클래식 `OUTLOOK.EXE`(-Embedding)** 를 띄워 메일을 보낸다.
+  화면에서 새 Outlook 을 써도 클래식 Outlook 이 설치돼 있으면 동작한다.
+- 이 창 없는 Outlook 이 멈추면 연결이 끝없이 기다리거나 `피호출자가 호출을 거부했습니다` 로 실패한다.
+  v1.12 부터는 연결 전에 **별도 프로세스로 받은편지함 이름을 읽어 응답을 확인**하고(`OUTLOOK_PROBE_TIMEOUT_SEC`, 기본 180초),
+  답이 없으면 창 없는 `OUTLOOK.EXE` 만 종료하고(`OUTLOOK_RESTART_WAIT_SEC` 대기 후) 다시 시도한다. 2회 실패하면 메일 단계만 실패로 남긴다.
+- 화면에 떠 있는 Outlook 창(클래식 · 새 Outlook)은 건드리지 않는다. 클래식 Outlook 만 쓰는 PC 에서는 응답 확인이 바로 통과한다.
+- `promo_change_mail.py` 도 같은 방식으로 연결한다.
+
 ### 그 외
 - `EXCLUDE_GLOBAL_UI` — `True` 면 GNB/Footer 안 링크는 hit 에서 뺀다. 기본 `False`(페이지 전체)이고,
   리포트에는 `[GNB/Footer]` 태그가 붙어 구분된다.
@@ -149,19 +159,19 @@ offer
 ## 3. 실행
 
 ```bash
-python promo_link_checker_v1.11.py                    # SITECODES 전체
-python promo_link_checker_v1.11.py --sitecodes ae,hq # 일부 국가만
-python promo_link_checker_v1.11.py --pages home       # 일부 페이지만
-python promo_link_checker_v1.11.py --no-capture       # hit 여도 캡처 안 함
-python promo_link_checker_v1.11.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
-python promo_link_checker_v1.11.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
+python promo_link_checker_v1.12.py                    # SITECODES 전체
+python promo_link_checker_v1.12.py --sitecodes ae,hq # 일부 국가만
+python promo_link_checker_v1.12.py --pages home       # 일부 페이지만
+python promo_link_checker_v1.12.py --no-capture       # hit 여도 캡처 안 함
+python promo_link_checker_v1.12.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
+python promo_link_checker_v1.12.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
 ```
 
 ## 4. 출력
 
 ```
 promo_link_checker/
-├── promo_link_checker_v1.11.py
+├── promo_link_checker_v1.12.py
 ├── README.md
 └── output/
     ├── _daily_report.xlsx            ← 일일 누적 리포트
@@ -286,7 +296,7 @@ promo_link_checker/
 작업명 `promo_link_checker_<캠페인>`, 매일 **09:31 · 12:01**, `pythonw.exe` 직접 실행(콘솔 창 없음):
 
 ```powershell
-$script   = "<운영 폴더>\promo_link_checker_v1.11.py"
+$script   = "<운영 폴더>\promo_link_checker_v1.12.py"
 $action   = New-ScheduledTaskAction -Execute "C:\Python314\pythonw.exe" -Argument "`"$script`"" -WorkingDirectory (Split-Path $script)
 $trigger  = @("09:31", "12:01") | ForEach-Object { $t = New-ScheduledTaskTrigger -Daily -At $_; $t.EndBoundary = "2026-12-10T23:59:59"; $t }
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
