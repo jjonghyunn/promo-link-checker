@@ -1,10 +1,10 @@
-# promo_link_checker_v1.13.py
-# 2026-12-09  Jonghyun Park w/ Claude
+# promo_link_checker_v1.14.py
+# 2026-12-17  Jonghyun Park w/ Claude
+# updated: 2026-12-17 - v1.14: 경로가 .html 로 끝나는 hit 링크는 열어 보고 판정한다 (RESOLVE_LINK_*).
+#                       캠페인 페이지로 넘어가면 최종 주소로 hit, html 이 그대로 열리거나 404 면 제외, 확인 실패면 원래 주소로 hit.
 # updated: 2026-12-09 - v1.13: 첫 hit 메일 맨 위 요약을 표로 바꿨다 (SITECODE, LANDING URL, PAGE NAME, LIVE, 감지일 / 일정 대비).
 #                       일정 엑셀(SCHEDULE_*)의 시작, 끝 날짜와 감지일을 비교하고, 메일 보내기 직전에 랜딩 URL 을 열어
 #                       HTTP 상태, 홈 이동 여부와 AA 페이지명을 읽는다 (LANDING_CHECK). --test-first-hit-mail 로 본인에게만 미리보기.
-# updated: 2026-12-09 - v1.12: Outlook 연결 전 응답 확인 (_outlook_app). 멈춘 창 없는 OUTLOOK.EXE 때문에
-#                       메일 단계에서 끝없이 기다리던 문제 수정. 클래식 Outlook, 새 Outlook 둘 다 지원.
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_link_checker — 국가별 홈 · 프로모션(offer) 페이지의 클릭 가능한 요소 중에
@@ -27,6 +27,7 @@ promo_link_checker — 국가별 홈 · 프로모션(offer) 페이지의 클릭 
         /summer/megasales/ (두 구간에 나뉨) · ?campaign=summer-sale (쿼리) · 링크 텍스트만 일치 → 제외
   host(도메인)·쿼리 파라미터·#fragment 는 보지 않는다. 여러 줄이면 OR.
   경로가 EXCLUDE_LINK_EXTENSIONS(기본 .pdf)로 끝나는 링크는 키워드가 맞아도 제외한다 (약관·고지 PDF).
+  RESOLVE_LINK_EXTENSIONS(.html)로 끝나는 링크는 열어 보고, 캠페인 페이지로 넘어가면 그 주소로 잡고 html 이 그대로 열리면 제외한다.
   줄 끝에 '@sitecode,sitecode' 를 붙이면 그 sitecode 페이지에서만 쓰는 규칙이 된다 (없으면 전 sitecode).
     예) "galaxy gifts @pl,bg" → pl·bg 페이지에서만 hit. 상시 페이지가 같은 표현을 쓰는 다른 나라(uk 등)의 오탐 방지.
   EXCLUDE_LINK_KEYWORDS 는 같은 문법의 제외 규칙이다. 여기 걸리는 링크는 KEYWORDS 가 맞아도 hit 에서 뺀다.
@@ -219,6 +220,13 @@ TEXT_ATTRIBUTES: list[str] = ["aria-label", "title"]
 # 링크 URL 경로가 이 확장자로 끝나면 키워드가 맞아도 hit 에서 뺀다 (대소문자 무시).
 # 경로에 캠페인명이 들어간 약관·고지 PDF 가 hit 로 잡히는 오탐 방지. 빈 리스트면 제외 안 함.
 EXCLUDE_LINK_EXTENSIONS: list[str] = [".pdf"]
+# 경로가 이 확장자로 끝나는 hit 링크는 바로 잡지 않고 새 탭으로 열어 최종 주소를 본다. 빈 리스트면 확인 안 함.
+#   캠페인 페이지로 넘어감(/offer/summer-sale.html → /offer/summer-sale/) = 최종 주소로 hit
+#   html 파일이 그대로 열림 · 없는 페이지(404) · 캠페인과 무관한 페이지로 이동 = 제외
+#   시간 초과 등으로 확인 실패 = 놓치지 않게 원래 주소로 hit
+RESOLVE_LINK_EXTENSIONS: list[str] = [".html", ".htm"]
+RESOLVE_LINK_TIMEOUT_MS: int = 30_000
+RESOLVE_LINK_WAIT_MS: int = 2_000              # 스크립트로 이동하는 페이지를 기다리는 시간
 # "클릭 가능한 요소" 셀렉터
 CLICKABLE_SELECTOR: str = "a[href], area[href]"
 # True 면 GNB/Footer 안 링크는 hit 에서 뺀다 (False = 페이지 전체. 리포트엔 영역 태그가 붙는다)
@@ -857,6 +865,47 @@ def is_excluded_link(url: str) -> bool:
     return path.endswith(tuple(e.lower() for e in EXCLUDE_LINK_EXTENSIONS))
 
 
+def _has_extension(url: str, extensions: list[str]) -> bool:
+    path = unquote(urlparse(url or "").path).lower().rstrip("/")
+    return bool(extensions) and path.endswith(tuple(e.lower() for e in extensions))
+
+
+_resolved_links: dict[str, str] = {}           # 확인한 링크 → 최종 주소 ("" = 제외). 실행 1회 동안만 쓴다
+
+
+def resolve_link(session, link: str, tag: str = "") -> str:
+    """RESOLVE_LINK_EXTENSIONS 링크를 열어 최종 주소를 돌려준다. 제외할 링크면 "", 확인 실패면 원래 주소."""
+    if not _has_extension(link, RESOLVE_LINK_EXTENSIONS):
+        return link
+    if link in _resolved_links:
+        return _resolved_links[link]
+    page = None
+    try:
+        page = session.new_page()
+        response = page.goto(link, wait_until="domcontentloaded", timeout=RESOLVE_LINK_TIMEOUT_MS)
+        page.wait_for_timeout(RESOLVE_LINK_WAIT_MS)
+        status = response.status if response else None
+        if status in (404, 410):
+            final = ""
+        elif status is not None and status >= 400:
+            logger.warning("⚠️ %s: 링크 확인 실패 (HTTP %s) → 원래 주소로 둠: %s", tag, status, link)
+            return link
+        else:
+            final = "" if _has_extension(page.url, RESOLVE_LINK_EXTENSIONS) else page.url
+    except Exception as e:
+        logger.warning("⚠️ %s: 링크 확인 실패 → 원래 주소로 둠: %s (%s)", tag, link, str(e).splitlines()[0][:120])
+        return link
+    finally:
+        if page is not None:
+            try:
+                page.close()
+            except Exception:
+                pass
+    _resolved_links[link] = final
+    logger.debug("[%s] 링크 확인: %s → %s", tag, link, final or "제외")
+    return final
+
+
 # ─── URL ───────────────────────────────────────────────────────────
 
 def build_url(sitecode: str, page: str) -> str:
@@ -1476,6 +1525,12 @@ def check_site(sitecode: str, page_key: str, rules, capture: bool, run_date: str
             if is_excluded_link(link):
                 continue
             hits = match_rules(link, site_rules)
+            if hits and _has_extension(link, RESOLVE_LINK_EXTENSIONS):
+                link = resolve_link(session, link, tag)
+                if not link:
+                    continue
+                item["abs"] = link                  # 이후 기록 · 메일 · 캡처는 최종 주소로
+                hits = match_rules(link, site_rules)
             ex_hits = match_rules(link, site_exclude_rules) if site_exclude_rules else []
             if ex_hits:
                 if hits and not any(e["link"] == link for e in excluded_hits):
