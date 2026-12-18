@@ -1,10 +1,8 @@
 # promo_change_mail.py
 # 2026-12-09  Jonghyun Park w/ Claude
+# updated: 2026-12-18 - v1.15: 첫 hit 메일이 발송된 요소만 변경 알림에서 제외한다.
 # updated: 2026-12-09 - v1.12: Outlook 연결 전 응답 확인 (_outlook_app). 창 없는 OUTLOOK.EXE 가 멈춰 있으면
 #   그 프로세스만 종료 후 재시도한다 (새 Outlook 사용 PC 에서 CreateItem 이 '호출 거부' 로 실패하던 문제).
-# updated: 2026-12-03 - v1.11: 보내기 전 검토. 디자인변경의 전 / 후가 class, 텍스트, 크기, 이미지 유무,
-#   메뉴 캡처 중 REVIEW_MIN_MISMATCH 개 이상 다르면 '비교 확인 필요' 표시 + 본인에게만 [CHECK] 로 보낸다.
-#   확인 후 --no-review 로 팀 발송 (REVIEW_BEFORE_SEND)
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_change_mail — promo_link_checker 가 새로 캡처한 클릭 요소(신규 · 디자인변경)를 모아 메일로 알린다.
@@ -57,7 +55,7 @@ CHANGE_MAIL_TO: str = ""
 KINDS: tuple[str, ...] = ("new", "changed")
 # 오늘 포함 며칠 안에 처음 기록된 요소를 볼지 (1 = 오늘만). 보낸 기록이 있어 겹쳐도 다시 가지 않는다.
 SINCE_DAYS: int = 1
-# 기간 안에 처음 hit 된 sitecode 는 뺀다 (checker 의 첫 hit 메일과 겹치지 않게 — 그 site 요소는 전부 신규라 중복이 된다)
+# 첫 hit 메일로 발송이 확인된 요소만 뺀다. 구버전 기록은 기존 날짜 판정을 유지한다.
 SKIP_FIRST_HIT_SITES: bool = True
 
 # ─── 기간 진행중인데 감지 안 된 site (맨 위 요약에 한 줄) ──────────────
@@ -235,7 +233,7 @@ def review_pair(r: dict) -> list[str]:
 def collect(state: dict, days: set[str], sent: dict, resend: bool) -> dict[str, list[dict]]:
     """{sitecode: [요소 행, ...]} — days 안에 처음 기록됐고 아직 안 보낸 KINDS 요소. 행에 직전 기록(before)을 붙인다."""
     by_site: dict[str, list[dict]] = defaultdict(list)
-    # sitecode 별 가장 이른 기록일 — 기간 안에 처음 기록된 site 는 checker 의 첫 hit 메일이 이미 알렸다
+    # first_mail 필드가 없는 구버전 기록용
     site_first: dict[str, str] = {}
     for state_key, bucket in state.items():
         sc = state_key.partition("|")[0]
@@ -246,11 +244,13 @@ def collect(state: dict, days: set[str], sent: dict, resend: bool) -> dict[str, 
                     site_first[sc] = d
     for state_key, bucket in state.items():
         sc, _, page = state_key.partition("|")
-        if SKIP_FIRST_HIT_SITES and site_first.get(sc, "") >= min(days):
-            continue
+        legacy_skip = site_first.get(sc, "") >= min(days)
         for el_key, fps in bucket.items():
             for fp, v in fps.items():
                 if v.get("kind") not in KINDS or v.get("first_seen") not in days:
+                    continue
+                if SKIP_FIRST_HIT_SITES and (v.get("first_mail") == "sent" or
+                                             ("first_mail" not in v and legacy_skip)):
                     continue
                 eid = _el_id(state_key, el_key, fp)
                 if eid in sent and not resend:

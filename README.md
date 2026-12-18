@@ -4,7 +4,7 @@
 결과를 `_daily_report.xlsx` 에 하루 1블록씩 누적하는 도구. 캡처는 **처음 보는 hit 요소, 또는 디자인이
 바뀐 요소가 있을 때만 1회** 찍는다(매일 누적 캡처하지 않음).
 
-- 단일 파일 `promo_link_checker_v1.14.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
+- 단일 파일 `promo_link_checker_v1.15.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
 
 ---
 
@@ -115,15 +115,19 @@ offer
 | `MAIL_INLINE_IMAGE_WIDTH` / `MAIL_MAX_IMAGES_PER_SITE` | 본문 이미지 가로폭 / sitecode 당 넣을 캡처 장수 |
 
 - **"첫 hit" 판정** = 실행 시작 시점의 캡처 기록(`_capture_state.json`)에 그 sitecode 가 **아예 없는데** 이번 실행에서 hit.
-  home · offer 중 어느 쪽이든 한 번이라도 기록된 sitecode 는 다시 알리지 않는다. 한 실행에서 여러 sitecode 가 걸리면 메일 1통에 묶는다.
+  home · offer 중 어느 쪽이든 첫 hit 메일 발송에 성공한 sitecode 는 다시 알리지 않는다. 한 실행에서 여러 sitecode 가 걸리면 메일 1통에 묶는다.
 - 메일 내용 = sitecode 별 페이지 URL · 매칭 키워드 · 매칭 링크 목록 · 캡처 이미지(**본문에 바로 보이고**, 원본도 첨부로 붙는다).
 - 본문에는 보내는 PC 의 절대경로를 적지 않는다. 캡처 파일은 `CAPTURE_DIR` 기준 상대경로(`sitecode\파일명`)로, 캡처 폴더는 맨 아래에 한 번만 적는다
   (사용자 홈 아래면 홈을 뗀 경로). 받는 사람마다 로컬 경로 앞부분이 달라서다.
 - 로컬 Outlook 앱으로 보낸다(별도 인증 없음). 보낸 직후 받은편함에 도착하면 `MAIL_MOVE_TO_FOLDER` 로 옮기고,
   제때 안 오면 다음 실행 때 옮긴다.
 - **캡처에 성공한 hit 만 알린다.** 캡처를 끄면(`CAPTURE_ON_HIT=False` · `--no-capture`) 기록이 안 남아 알림도 가지 않는다.
-- 메일 발송이 실패해도 경고 로그만 남고 검사 · 리포트에는 영향이 없다. 단 기록은 이미 남으므로 그 sitecode 는 다시 알리지 않는다
-  (`--no-mail` 로 돌린 실행에서 처음 hit 된 경우도 같다) — 로그의 `새로 캡처` 줄로 확인한다.
+- 첫 hit 메일을 보내기 전에 캡처별로 `_capture_state.json` 에 `first_mail=pending` 과 페이지별 원본 정보를 저장한다.
+  Outlook 발송이 실패하면 다음 메일·캡처 활성 실행에서 검사 대상에 포함된 국가와 페이지만 최초 감지일 기준으로 재시도한다.
+  발송 성공 후 `sent` 로 바꾸며, 발송 직후 저장 전에 중단되면 중복 발송될 수 있다.
+- `--no-mail` 또는 `MAIL_ON_FIRST_HIT=False` 에서 새로 캡처한 건은 첫 메일 예약에서 제외한다. 기존 대기 건은 유지된다.
+  변경 메일은 별도 수신자 설정을 쓰므로 첫 메일이 대기 중인 요소도 포함한다. 두 수신자가 같으면 재시도 때 같은 요소를 다시 받을 수 있다.
+- 구버전 기록에는 발송 여부가 없어 자동으로 재발송하지 않는다. 변경 메일에서 이 기록은 기존의 첫 감지 기간 기준을 적용한다.
 
 #### Outlook 연결 — 클래식 · 새 Outlook 공통 (v1.12)
 - 새 Outlook 은 COM 을 지원하지 않는다. 그래서 스크립트는 **창 없는 클래식 `OUTLOOK.EXE`(-Embedding)** 를 띄워 메일을 보낸다.
@@ -175,20 +179,20 @@ offer
 ## 3. 실행
 
 ```bash
-python promo_link_checker_v1.14.py                    # SITECODES 전체
-python promo_link_checker_v1.14.py --sitecodes ae,hq # 일부 국가만
-python promo_link_checker_v1.14.py --pages home       # 일부 페이지만
-python promo_link_checker_v1.14.py --no-capture       # hit 여도 캡처 안 함
-python promo_link_checker_v1.14.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
-python promo_link_checker_v1.14.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
-python promo_link_checker_v1.14.py --test-first-hit-mail de,br  # 첫 hit 메일 모양만 본인에게 [TEST] 로 (검사 안 함)
+python promo_link_checker_v1.15.py                    # SITECODES 전체
+python promo_link_checker_v1.15.py --sitecodes ae,hq # 일부 국가만
+python promo_link_checker_v1.15.py --pages home       # 일부 페이지만
+python promo_link_checker_v1.15.py --no-capture       # hit 여도 캡처 안 함
+python promo_link_checker_v1.15.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
+python promo_link_checker_v1.15.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
+python promo_link_checker_v1.15.py --test-first-hit-mail de,br  # 첫 hit 메일 모양만 본인에게 [TEST] 로 (검사 안 함)
 ```
 
 ## 4. 출력
 
 ```
 promo_link_checker/
-├── promo_link_checker_v1.14.py
+├── promo_link_checker_v1.15.py
 ├── README.md
 └── output/
     ├── _daily_report.xlsx            ← 일일 누적 리포트
@@ -313,7 +317,7 @@ promo_link_checker/
 작업명 `promo_link_checker_<캠페인>`, 매일 **09:31 · 12:01**, `pythonw.exe` 직접 실행(콘솔 창 없음):
 
 ```powershell
-$script   = "<운영 폴더>\promo_link_checker_v1.14.py"
+$script   = "<운영 폴더>\promo_link_checker_v1.15.py"
 $action   = New-ScheduledTaskAction -Execute "C:\Python314\pythonw.exe" -Argument "`"$script`"" -WorkingDirectory (Split-Path $script)
 $trigger  = @("09:31", "12:01") | ForEach-Object { $t = New-ScheduledTaskTrigger -Daily -At $_; $t.EndBoundary = "2026-12-10T23:59:59"; $t }
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
@@ -373,7 +377,7 @@ Get-ScheduledTask -TaskName "promo_link_checker_<캠페인>" | Get-ScheduledTask
 |---|---|
 | `CHANGE_MAIL_TO` | 받는 사람 (세미콜론 구분). 비우면 자기 자신. checker 의 `MAIL_TO` 와 따로 둔다 |
 | `KINDS` | 알릴 종류 — `new` 신규 / `changed` 디자인변경 / `recapture` 재캡처 |
-| `SKIP_FIRST_HIT_SITES` | 기간 안에 처음 hit 된 sitecode 는 뺀다 — checker 의 첫 hit 메일과 겹치지 않게 |
+| `SKIP_FIRST_HIT_SITES` | 첫 hit 메일로 발송된 요소만 제외한다. 같은 날 이후에 추가된 요소는 포함한다 |
 | `SCHEDULE_XLSX` · `SCHEDULE_SHEET` · `SCHEDULE_HEADER_ROW` · `SCHEDULE_SITE_HEADER` · `SCHEDULE_PERIOD_COLS` | 캠페인 일정 엑셀 — 오늘이 기간(시작·끝 열 쌍) 안인데 checker 오늘 결과(일일 리포트)에 hit 가 없는 site 를 맨 위 요약에 "기간 진행중 · 감지 안 됨" 으로 적는다 (offer 없음 · 점검 목록 밖 · 오늘 결과 없음 · 접속 실패는 괄호 — checker 에서 `/offer/ 없음` 사유로 주석 처리된 site 는 offer 없음). 비우면 안 적는다. 변경 메일이 나갈 때만 같이 나간다 |
 | `SCHEDULE_API_EXCLUDE_HEADER` | 일정 엑셀에서 API 수기 제외를 표시한 열 머리글 (기본 `api수기제외`). 이 열이 `O` 인 site 는 "감지 안 됨" 에서 빼서 **다음 줄 `(API 제외 site)`** 에 회색으로 적고, API 제외가 아닌데 감지 안 된 site 를 먼저 굵게 적는다. 비우거나 열이 없으면 한 줄 |
 | `SHOW_EXCLUDED_LINKS` | 기본 `True`. 기간 안에 checker 가 `EXCLUDE_LINK_KEYWORDS` 로 뺀 링크(캠페인 키워드에도 걸린 것, checker 기록 `output/_excluded_link_log.csv`)가 있으면 요약 맨 아래에 **`(제외 규칙으로 뺀 링크) gr: christmas theater 1건`** 처럼 회색 한 줄로 적는다 (강조 없음, 같은 링크는 1건). 없으면 줄 자체가 없다. 요약 아래에 **제외 키워드 전체 + 뺀 링크 URL** 을 `MAIL_SUMMARY_FONT_SIZE`(checker 상수) 크기 회색 표로 같이 적는다 (v1.8) |

@@ -1,10 +1,8 @@
-# promo_link_checker_v1.14.py
+# promo_link_checker_v1.15.py
 # 2026-12-17  Jonghyun Park w/ Claude
+# updated: 2026-12-18 - v1.15: 첫 hit 메일 발송 실패 시 최초 감지일을 유지해 다음 검사에서 재시도한다.
 # updated: 2026-12-17 - v1.14: 경로가 .html 로 끝나는 hit 링크는 열어 보고 판정한다 (RESOLVE_LINK_*).
 #                       캠페인 페이지로 넘어가면 최종 주소로 hit, html 이 그대로 열리거나 404 면 제외, 확인 실패면 원래 주소로 hit.
-# updated: 2026-12-09 - v1.13: 첫 hit 메일 맨 위 요약을 표로 바꿨다 (SITECODE, LANDING URL, PAGE NAME, LIVE, 감지일 / 일정 대비).
-#                       일정 엑셀(SCHEDULE_*)의 시작, 끝 날짜와 감지일을 비교하고, 메일 보내기 직전에 랜딩 URL 을 열어
-#                       HTTP 상태, 홈 이동 여부와 AA 페이지명을 읽는다 (LANDING_CHECK). --test-first-hit-mail 로 본인에게만 미리보기.
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_link_checker — 국가별 홈 · 프로모션(offer) 페이지의 클릭 가능한 요소 중에
@@ -34,11 +32,11 @@ promo_link_checker — 국가별 홈 · 프로모션(offer) 페이지의 클릭 
     예) "christmas theater @gr" → gr 페이지의 /…christmas_theater…/ 링크 제외 (다른 sitecode 는 그대로)
 
 사용 예:
-  python promo_link_checker_v1.7.py
-  python promo_link_checker_v1.7.py --sitecodes ae,hq
-  python promo_link_checker_v1.7.py --pages home
-  python promo_link_checker_v1.7.py --sitecodes uk --debug --no-capture
-  python promo_link_checker_v1.7.py --no-mail          (첫 hit 메일 알림을 이번 실행만 끔)
+  python promo_link_checker_v1.15.py
+  python promo_link_checker_v1.15.py --sitecodes ae,hq
+  python promo_link_checker_v1.15.py --pages home
+  python promo_link_checker_v1.15.py --sitecodes uk --debug --no-capture
+  python promo_link_checker_v1.15.py --no-mail          (첫 hit 메일 알림을 이번 실행만 끔)
 
 출력 (스크립트 폴더 기준):
   output/_daily_report.xlsx                      일일 누적 리포트 (유일한 상시 산출물)
@@ -2292,6 +2290,47 @@ def write_daily_report(csv_path: Path, run_date: str, target_keys: list[tuple[st
 
 # ─── 실행 ──────────────────────────────────────────────────────────
 
+def record_capture(state: dict, row: dict, first: bool) -> None:
+    """캡처와 발송 대기를 함께 저장한다. 원본 링크와 캡처 목록은 페이지당 한 번만 보관한다."""
+    bucket = state.setdefault(_state_key(row["sitecode"], row["page"]), {})
+    day = datetime.now().strftime("%Y-%m-%d")
+    for index, el in enumerate(json.loads(row["new_elements"])):
+        info = {"first_seen": day, "kind": el["kind"], "capture": el.get("capture") or row["capture"],
+                "design": el["design"], "first_mail": "pending" if first else "off"}
+        if first and index == 0:
+            info["mail_row"] = {k: row.get(k, "") for k in
+                                ("sitecode", "page", "url", "final_url", "keywords", "links", "capture", "more_captures")}
+        bucket.setdefault(el["key"], {})[el["fp"]] = info
+    save_capture_state(state)
+
+
+def deliver_pending(state: dict, jobs: set[tuple[str, str]], excluded: list[dict]) -> bool:
+    """이번 검사 범위의 미발송 건만 최초 감지일 기준으로 묶어 보낸다."""
+    hits: dict[str, list[dict]] = {}
+    detected: dict[str, str] = {}
+    pending = []
+    for key, bucket in state.items():
+        sc, _, page = key.partition("|")
+        if (sc, page) not in jobs:
+            continue
+        for versions in bucket.values():
+            for info in versions.values():
+                if info.get("first_mail") != "pending":
+                    continue
+                pending.append(info)
+                if "mail_row" in info:
+                    hits.setdefault(sc, []).append(info["mail_row"])
+                    day = info["first_seen"]
+                    detected[sc] = min(detected.get(sc, day), day)
+    if not hits or not send_first_hit_mail(hits, excluded=excluded, detected=detected):
+        return False
+    for info in pending:
+        info["first_mail"] = "sent"
+        info.pop("mail_row", None)
+    save_capture_state(state)
+    return True
+
+
 def run(sitecodes: list[str], pages: list[str], capture: bool, run_date: str, mail: bool = True) -> int:
     rules = parse_keyword_rules()
     if not rules:
@@ -2319,7 +2358,6 @@ def run(sitecodes: list[str], pages: list[str], capture: bool, run_date: str, ma
     capture_state = load_capture_state()
     # 메일 알림용 — 캡처 기록이 하나라도 있는 sitecode. 여기에 없는 sitecode 가 이번 실행에서 hit 면 "첫 hit" 다.
     seen_sites = {key.split("|", 1)[0] for key, bucket in capture_state.items() if bucket}
-    first_hits: dict[str, list[dict]] = {}      # sitecode → 이번 실행의 hit 행들 (home · offer)
     run_excluded: list[dict] = []               # 이번 실행에서 제외 키워드로 뺀 링크 (첫 hit 메일에 작게 적는다)
     # GNB/Footer 판정용 sitecode 단위 기록 — 워커가 자기 sitecode 것만 고친다 (앞 페이지에서 찍은 요소를 다음 페이지에 알림)
     site_known = {sc: _site_known(capture_state, sc) for sc in sitecodes}
@@ -2395,16 +2433,9 @@ def run(sitecodes: list[str], pages: list[str], capture: bool, run_date: str, ma
                 _append_image_hash_log(log_rows)
                 _save_json_state(IMAGE_HASH_STATE_NAME, image_state, "이미지 해시 기록")
             if row["new_elements"]:
-                bucket = capture_state.setdefault(_state_key(row["sitecode"], row["page"]), {})
-                for el in json.loads(row["new_elements"]):
-                    bucket.setdefault(el["key"], {})[el["fp"]] = {
-                        "first_seen": datetime.now().strftime("%Y-%m-%d"),
-                        "kind": el["kind"], "capture": el.get("capture") or row["capture"], "design": el["design"],
-                    }
-                save_capture_state(capture_state)
+                first = row["sitecode"] not in seen_sites and mail and MAIL_ON_FIRST_HIT
+                record_capture(capture_state, row, first)
                 new_captures += 1
-                if row["sitecode"] not in seen_sites:
-                    first_hits.setdefault(row["sitecode"], []).append(row)
             if row["result"] == RESULT_HIT:
                 hits.append(tag)
                 snap = "📷 새로 캡처" if row["capture"] else "기존 캡처 있음 → 캡처 생략"
@@ -2427,7 +2458,7 @@ def run(sitecodes: list[str], pages: list[str], capture: bool, run_date: str, ma
                 pass
 
     if mail and MAIL_ON_FIRST_HIT:
-        sent = bool(first_hits) and send_first_hit_mail(first_hits, excluded=run_excluded)
+        sent = capture and deliver_pending(capture_state, set(jobs), run_excluded)
         # 보낸 직후에는 도착을 기다려 옮기고, 보낸 게 없어도 지난 실행에서 못 옮긴 메일이 있으면 옮긴다
         move_alert_mails(MAIL_MOVE_WAIT_SEC if sent else 0)
 
