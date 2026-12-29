@@ -1,8 +1,7 @@
-# promo_link_checker_v1.15.py
+# promo_link_checker_v1.16.py
 # 2026-12-17  Jonghyun Park w/ Claude
+# updated: 2026-12-29 - v1.16: 변경 알림 메일(promo_change_mail.py)에 영역 비교 추가. 이 파일의 동작은 그대로다.
 # updated: 2026-12-18 - v1.15: 첫 hit 메일 발송 실패 시 최초 감지일을 유지해 다음 검사에서 재시도한다.
-# updated: 2026-12-17 - v1.14: 경로가 .html 로 끝나는 hit 링크는 열어 보고 판정한다 (RESOLVE_LINK_*).
-#                       캠페인 페이지로 넘어가면 최종 주소로 hit, html 이 그대로 열리거나 404 면 제외, 확인 실패면 원래 주소로 hit.
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_link_checker — 국가별 홈 · 프로모션(offer) 페이지의 클릭 가능한 요소 중에
@@ -32,11 +31,11 @@ promo_link_checker — 국가별 홈 · 프로모션(offer) 페이지의 클릭 
     예) "christmas theater @gr" → gr 페이지의 /…christmas_theater…/ 링크 제외 (다른 sitecode 는 그대로)
 
 사용 예:
-  python promo_link_checker_v1.15.py
-  python promo_link_checker_v1.15.py --sitecodes ae,hq
-  python promo_link_checker_v1.15.py --pages home
-  python promo_link_checker_v1.15.py --sitecodes uk --debug --no-capture
-  python promo_link_checker_v1.15.py --no-mail          (첫 hit 메일 알림을 이번 실행만 끔)
+  python promo_link_checker_v1.16.py
+  python promo_link_checker_v1.16.py --sitecodes ae,hq
+  python promo_link_checker_v1.16.py --pages home
+  python promo_link_checker_v1.16.py --sitecodes uk --debug --no-capture
+  python promo_link_checker_v1.16.py --no-mail          (첫 hit 메일 알림을 이번 실행만 끔)
 
 출력 (스크립트 폴더 기준):
   output/_daily_report.xlsx                      일일 누적 리포트 (유일한 상시 산출물)

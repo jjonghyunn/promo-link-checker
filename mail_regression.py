@@ -56,5 +56,38 @@ class FirstMail(unittest.TestCase):
         send.assert_not_called()
 
 
+class AreaCompare(unittest.TestCase):
+    """같은 자리 카드 비교: 새로 걸린 캠페인 링크는 신규, 원래 캠페인 링크면 디자인변경, 못 찾은 요소는 표에 남는다."""
+
+    def test_kinds(self):
+        link = "https://example.org/x/offer/campaign/"
+
+        def card(n, href, img, text, panel=1):
+            return dict(n=n, panel=panel, link=href, img=img, title=text, text=text)
+
+        def page(*cards):
+            return [dict(i=0, type="tabs", head="H", tabs=["A", "B"], cards=list(cards))]
+
+        def row(i, img, text=""):
+            return dict(id=i, page="offer", link=checker.element_key(link), kind="changed",
+                        design=dict(images=[img], text=text), review=["x"])
+
+        same = card(0, link, "main.jpg", "main banner", 0)
+        was = page(same, card(1, "https://example.org/x/tv/", "tv.jpg", "old tv"), card(2, link, "k.jpg", "old text"))
+        now = page(same, card(1, link + "?tab=tv", "new.jpg", "new tv"), card(2, link, "k2.jpg", "new text"),
+                   card(3, link, "z.jpg", "brand new card"))
+        rows = [row("tv", "new.jpg"), row("text", "k2.jpg"), row("added", "", "brand new card"), row("menu", "menu.png")]
+        with patch.object(checker, "KEYWORDS", "campaign"):
+            areas = change._area_diff(checker, was, now, rows)
+            shown = change._mark_rows(checker, "uk", areas, rows)
+        self.assertEqual(shown, {"tv", "text", "added"})
+        self.assertEqual([r["kind"] for r in rows], ["new", "changed", "new", "changed"])
+        self.assertEqual([r["review"] for r in rows], [[], [], [], ["x"]])
+
+    def test_no_capture_folder(self):
+        with patch.object(change, "AREA_WAS_SOURCES", {}):
+            self.assertEqual(change._area_was_files("uk", "offer", 0), [])
+
+
 if __name__ == "__main__":
     unittest.main()

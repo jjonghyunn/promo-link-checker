@@ -1,8 +1,8 @@
 # promo_change_mail.py
 # 2026-12-09  Jonghyun Park w/ Claude
+# updated: 2026-12-29 - v1.16: 영역 비교 (AREA_COMPARE). 감지 전 mhtml 과 지금 페이지를 카드끼리 비교해 바뀐 카드 표,
+#   탭별 AS-WAS / AS-IS, 전체 레이아웃을 싣는다. 캠페인 링크가 처음 걸린 카드는 신규로 표시한다.
 # updated: 2026-12-18 - v1.15: 첫 hit 메일이 발송된 요소만 변경 알림에서 제외한다.
-# updated: 2026-12-09 - v1.12: Outlook 연결 전 응답 확인 (_outlook_app). 창 없는 OUTLOOK.EXE 가 멈춰 있으면
-#   그 프로세스만 종료 후 재시도한다 (새 Outlook 사용 PC 에서 CreateItem 이 '호출 거부' 로 실패하던 문제).
 # (이전 버전 이력은 git history / GitHub Releases 참조 — 헤더에는 최근 2개 항목만 남긴다)
 r"""
 promo_change_mail — promo_link_checker 가 새로 캡처한 클릭 요소(신규 · 디자인변경)를 모아 메일로 알린다.
@@ -103,6 +103,30 @@ COMPARE_IMAGE_WIDTH: int = 360
 # 요소 class 에 들어 있는 문자열 → 표에 적을 카드 종류 (앞에서부터 먼저 맞는 것)
 CARD_KINDS: dict[str, str] = {"image-link": "이미지 카드", "text-link": "텍스트 카드"}
 
+# ─── 영역 비교 (AS-WAS / AS-IS) ───────────────────────────────────
+# "off" = 안 씀 / "test" = --test, --dry-run 에서만 / "on" = 팀 메일에도.
+# 비교할 mhtml 이 없거나 바뀐 카드를 못 찾은 페이지는 기존 전 / 후 표로 나간다.
+AREA_COMPARE: str = "on"
+# 페이지 → (매일 캡처 폴더, mhtml 파일 패턴). {site} = 소문자 sitecode, {SITE} = 대문자. 감지 시각 직전 파일을 AS-WAS 로 쓴다
+AREA_WAS_SOURCES: dict[str, tuple[str, str]] = {
+    "offer": (r"C:\path\to\page_capture\offer", "{SITE}/{SITE}_PC_offer_page_*.mhtml"),
+    "home": (r"C:\path\to\page_capture\home", "{site}_*.mhtml"),
+}
+AREA_WAS_MAX_AGE_DAYS: int = 7           # 이보다 오래된 mhtml 과는 비교하지 않는다
+AREA_WAS_TRIES: int = 3                  # 가장 최근 mhtml 이 이미 바뀐 뒤면 더 앞선 것을 몇 개까지 볼지
+AREA_DETAIL_WIDTH: int = 860             # 바뀐 영역 확대 이미지 폭 (px)
+AREA_LAYOUT_COL_WIDTH: int = 330         # 전체 레이아웃에서 한쪽 페이지 폭 (px)
+AREA_LAYOUT_SLICE: int = 1500            # 전체 레이아웃 이미지를 이 높이마다 나눠 싣는다 (px)
+AREA_PAGE_MAX_HEIGHT: int = 16000        # 전체 페이지를 한 장으로 찍는 최대 높이 (크롬 한계 16,384px)
+AREA_FONT: str = r"C:\Windows\Fonts\malgunbd.ttf"
+AREA_SUBFOLDER: str = "area_compare"     # OUTPUT_DIR 아래 비교 이미지 폴더 (같은 이름은 덮어쓴다)
+# 탭 패널, 탭 제목, 카드 하나로 볼 요소
+AREA_PANEL_SELECTOR: str = '[role="tabpanel"], [class*="__panel"]:not([class*="panel-wrap"])'
+AREA_TAB_SELECTOR: str = '[role="tab"], [class*="tab__item-title"]'
+# 카드는 앞의 것부터 찾는다 (class 에 card 가 든 이미지 링크, 글자 링크가 따로 카드가 되지 않게)
+AREA_CARD_SELECTORS: list[str] = ['.swiper-slide', '[class*="__item"]', 'li', '[class*="card"]']
+AREA_WORKERS: int = 2                    # 동시에 비교할 페이지 수
+
 # ─── 파일 ─────────────────────────────────────────────────────────
 # 같은 폴더에서 찾을 checker 파일 (여러 개면 버전이 가장 높은 것)
 CHECKER_GLOB: str = "promo_link_checker_v*.py"
@@ -115,6 +139,7 @@ RUN_LOG_NAME: str = "_change_mail_latest.log"
 SCRIPT_DIR = Path(__file__).resolve().parent
 _VERSION_RE = re.compile(r"_v(\d+)\.(\d+)\.py$")
 _KIND_COLORS = {"new": "#c00", "changed": "#06c"}
+_AREA_COLORS = {"was": "#C0504D", "now": "#0B7A53"}
 _ITEM_SEP = '<hr style="border:0;border-top:1px dashed #ccc">'
 
 
@@ -407,9 +432,444 @@ def _desc(design: dict, first_seen: str, esc) -> str:
     return f'<b>{esc(first_seen)}</b> · {esc(kind)}{esc(size_s)}<span style="color:#555">{detail}</span>'
 
 
+# ── 영역 비교 (AS-WAS / AS-IS) ─────────────────────────────────
+# 매일 도는 페이지 캡처(mhtml)에서 감지 직전 상태를, 지금 연 페이지에서 바뀐 상태를 읽어 같은 자리의 카드끼리 맞춰 본다.
+# 안 열린 탭 안의 카드도 mhtml 에 들어 있어 비교된다 (캡처 이미지만으로는 알 수 없다).
+_AREA_COLLECT_JS = r"""
+(cfg) => {
+  const H = el => el.getBoundingClientRect().height, cls = el => (el.className || '').toString();
+  const SKIP_TAG = ['SCRIPT','STYLE','NOSCRIPT','HEADER','FOOTER','NAV','IFRAME'];
+  const SKIP_RE = /(^|[\s_-])(gnb|footer|header|breadcrumb|cookie|truste|chatbot|floating|fab)([\s_-]|$)/i;
+  const typeOf = el => cls(el).trim().split(/\s+/)[0] || (el.id ? '#' + el.id : el.tagName.toLowerCase());
+  const vis = el => [...el.children].filter(c => H(c) >= cfg.minH && !SKIP_TAG.includes(c.tagName) && !SKIP_RE.test(cls(c) + ' ' + (c.id || '')));
+  const tidy = s => (s || '').trim().replace(/\s+/g, ' ');
+  let root = document.querySelector('#content') || document.querySelector('#container') || document.querySelector('main') || document.body;
+  for (let i = 0; i < 30; i++) {
+    const v = vis(root);
+    if (v.length >= 3 || !v.length) break;
+    root = v.sort((a, b) => H(b) - H(a))[0];
+  }
+  let items = [];
+  for (const el of vis(root)) {
+    const inner = vis(el);
+    if (/(wrap|responsivegrid|aem-Grid$)/i.test(typeOf(el)) && inner.length >= 2) items.push(...inner); else items.push(el);
+  }
+  return items.map((el, i) => {
+    el.setAttribute('data-pcm-comp', i);
+    const panels = [...el.querySelectorAll(cfg.panel)].filter((p, _, all) => !all.some(o => o !== p && o.contains(p)));
+    const tabs = [...el.querySelectorAll(cfg.tab)].filter((t, _, all) => !all.some(o => o !== t && t.contains(o)));
+    panels.forEach((p, k) => p.setAttribute('data-pcm-panel', i + '-' + k));
+    if (tabs.length === panels.length) tabs.forEach((t, k) => t.setAttribute('data-pcm-tab', i + '-' + k));
+    const cards = [], seen = new Set();
+    for (const a of el.querySelectorAll('a[href]')) {
+      if (a.closest('.swiper-slide-duplicate')) continue;
+      const c = cfg.card.map(q => a.closest(q)).find(x => x && x !== el && el.contains(x)) || a;
+      if (seen.has(c)) continue;
+      seen.add(c);
+      const p = a.closest('[data-pcm-panel]'), t = c.querySelector('[class*="title"], [class*="headline"], h2, h3, h4');
+      const im = c.querySelector('img'), full = tidy(c.textContent), title = tidy(t && t.textContent);
+      c.setAttribute('data-pcm-card', i + '-' + cards.length);
+      cards.push({n: cards.length, panel: p ? +p.getAttribute('data-pcm-panel').split('-')[1] : -1, link: a.href,
+                  img: im ? (im.getAttribute('data-desktop-src') || im.getAttribute('data-src') || im.currentSrc || im.src || '') : '',
+                  title: title || (full.length > 110 ? full.slice(0, 110) + '…' : full), text: full});
+    }
+    return {i, type: typeOf(el), head: tidy((el.innerText || '').trim().split('\n')[0]).slice(0, 80),
+            tabs: tabs.length === panels.length ? tabs.map(t => tidy(t.textContent)) : [], cards};
+  });
+}
+"""
+# 안 열린 탭을 강제로 편다 (mhtml 은 스크립트가 안 돌아 눌러도 안 열린다)
+_AREA_OPEN_JS = r"""
+([comp, k]) => {
+  for (const p of document.querySelectorAll(`[data-pcm-panel^="${comp}-"]`))
+    p.style.setProperty('display', p.getAttribute('data-pcm-panel') === `${comp}-${k}` ? 'block' : 'none', 'important');
+  for (const t of document.querySelectorAll(`[data-pcm-tab^="${comp}-"]`)) {
+    const on = t.getAttribute('data-pcm-tab') === `${comp}-${k}`;
+    for (const x of [t, t.parentElement, ...t.children]) {            // 원래 열려 있던 탭의 표시를 옮긴다
+      if (x.hasAttribute('aria-selected')) x.setAttribute('aria-selected', on);
+      if (!on) x.className = (x.className || '').toString().split(/\s+/).filter(c => !/active|selected/i.test(c)).join(' ');
+      x.style.setProperty('border-bottom-color', 'transparent', 'important');
+      x.style.setProperty('text-decoration', 'none', 'important');
+    }
+    t.style.setProperty('font-weight', on ? '700' : '400', 'important');
+    t.style.setProperty('box-shadow', on ? 'inset 0 -3px 0 #000' : 'none', 'important');
+  }
+}
+"""
+_AREA_LAZY_JS = r"""
+(sel) => [...document.querySelectorAll(sel + ' img')].map((m, i) => {
+  m.setAttribute('data-pcm-img', i);
+  const u = m.getAttribute('data-desktop-src') || m.getAttribute('data-src') || m.currentSrc || m.src || '';
+  return {i, ok: m.complete && m.naturalWidth > 1 && !!(m.currentSrc || m.src), u: u.startsWith('//') ? 'https:' + u : u};
+}).filter(x => !x.ok && x.u.startsWith('http'))
+"""
+_AREA_UNSTICK_JS = r"""
+() => { for (const el of document.querySelectorAll('body *')) {
+  const p = getComputedStyle(el).position;
+  if (p === 'fixed') el.style.setProperty('opacity', '0', 'important');
+  else if (p === 'sticky') el.style.setProperty('position', 'relative', 'important');
+} }
+"""
+_AREA_RECT_JS = r"""
+(sel) => [...document.querySelectorAll(sel)].map(e => { const r = e.getBoundingClientRect();
+  return [e.getAttribute('data-pcm-card') || e.getAttribute('data-pcm-comp'), Math.round(r.left + scrollX), Math.round(r.top + scrollY), Math.round(r.width), Math.round(r.height)]; })
+"""
+
+
+def _area_was_files(sc: str, page: str, before_ts: float) -> list[Path]:
+    """감지 시각보다 앞선 mhtml, 최신순 AREA_WAS_TRIES 개 (AREA_WAS_MAX_AGE_DAYS 안)."""
+    folder, pattern = AREA_WAS_SOURCES.get(page, ("", ""))
+    if not folder or not Path(folder).is_dir():
+        return []
+    found = [p for p in Path(folder).glob(pattern.format(site=sc, SITE=sc.upper()))
+             if before_ts - AREA_WAS_MAX_AGE_DAYS * 86400 < p.stat().st_mtime < before_ts]
+    return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)[:AREA_WAS_TRIES]
+
+
+def _img_name(url: str) -> str:
+    return url.split("?", 1)[0].rsplit("/", 1)[-1]
+
+
+def _letters(s: str) -> str:
+    return "".join(ch for ch in s.lower() if ch.isalpha())
+
+
+def _is_detected(m, card: dict, rows: list[dict]) -> bool:
+    """카드가 이번에 감지된 요소인지. 링크가 같고 이미지 파일명이나 글자가 맞아야 한다
+    (같은 링크를 쓰는 기존 띠배너 등을 바뀐 것으로 적지 않게)."""
+    for r in rows:
+        if m.element_key(card["link"]) != r["link"]:
+            continue
+        d = r["design"]
+        if card["img"] and _img_name(card["img"]).lower() in {_img_name(str(u)).lower() for u in d.get("images") or []}:
+            return True
+        t = _letters(d.get("text") or "")[:40]
+        if len(t) >= 6 and t in _letters(card["text"]):
+            return True
+    return False
+
+
+def _area_diff(m, was: list[dict], now: list[dict], rows: list[dict]) -> list[dict]:
+    """감지된 링크가 있는 영역(컴포넌트 × 탭)에서 같은 자리의 카드끼리 비교 → 바뀐 영역 목록."""
+    used: set[int] = set()
+    areas = []
+    for nc in now:
+        # 같은 종류 중 제목이 같은 것 먼저, 없으면 순서대로
+        same = [w for w in was if w["type"] == nc["type"] and w["i"] not in used]
+        wc = next((w for w in same if w["head"] == nc["head"]), same[0] if same else None)
+        if wc:
+            used.add(wc["i"])
+        for k in sorted({c["panel"] for c in nc["cards"] if _is_detected(m, c, rows)}):
+            tab = nc["tabs"][k] if 0 <= k < len(nc["tabs"]) else ""
+            wk = wc["tabs"].index(tab) if wc and tab in wc["tabs"] else k
+            left = [c for c in wc["cards"] if c["panel"] == wk] if wc else []
+            right = [c for c in nc["cards"] if c["panel"] == k]
+            sig = lambda c: (c["link"], c["text"], _img_name(c["img"]))
+            pool = [sig(c) for c in left]
+            changes = []
+            for pos, c in enumerate(right):
+                if sig(c) in pool or not _is_detected(m, c, rows):
+                    continue                        # 자리만 옮긴 카드, 캠페인과 상관없는 카드는 뺀다
+                b = left[pos] if pos < len(left) else None
+                if b and sig(b) in [sig(x) for x in right]:
+                    b = None                        # 그 자리의 전 카드는 다른 자리에 그대로 있다
+                changes.append({"was": b, "now": c})
+            if changes:
+                areas.append({"was_comp": wc, "now_comp": nc, "was_panel": wk, "panel": k, "tab": tab, "changes": changes})
+    return areas
+
+
+def _area_shot(page):
+    """지금 상태의 전체 페이지를 PIL 이미지로 (한 장이 오래 걸려 상태마다 한 번만 찍고 잘라 쓴다)."""
+    import io
+    from PIL import Image
+    h = min(page.evaluate("Math.ceil(document.documentElement.scrollHeight)"), AREA_PAGE_MAX_HEIGHT)
+    data = page.screenshot(full_page=True, clip={"x": 0, "y": 0, "width": page.viewport_size["width"], "height": h},
+                           type="jpeg", quality=92)
+    return Image.open(io.BytesIO(data)).convert("RGB")
+
+
+def _area_open(ctx, page, comp: int, panel: int) -> None:
+    """탭을 펴고 그 안의 덜 뜬 이미지를 채운다."""
+    import base64
+    if panel >= 0:
+        try:                                        # 실제 페이지는 눌러야 슬라이드 폭이 다시 계산된다
+            if not page.url.startswith("file:"):
+                page.locator(f'[data-pcm-tab="{comp}-{panel}"]').first.click(timeout=3_000)
+                page.wait_for_timeout(800)
+        except Exception:
+            pass
+        page.evaluate(_AREA_OPEN_JS, [comp, panel])
+    sel = f'[data-pcm-panel="{comp}-{panel}"]' if panel >= 0 else f'[data-pcm-comp="{comp}"]'
+    for x in page.evaluate(_AREA_LAZY_JS, sel):
+        try:
+            r = ctx.request.get(x["u"], timeout=10_000)
+            if r.ok:
+                src = f"data:{r.headers.get('content-type', 'image/jpeg')};base64,{base64.b64encode(r.body()).decode()}"
+                page.evaluate("([s, i, u]) => { const m = document.querySelector(`${s} img[data-pcm-img=\"${i}\"]`); "
+                              "m.removeAttribute('srcset'); m.src = u; for (const [k, v] of [['opacity', '1'], ['visibility', 'visible']]) m.style.setProperty(k, v, 'important'); }", [sel, x["i"], src])
+        except Exception:
+            pass
+    page.wait_for_timeout(500)
+
+
+def _area_font(size: int):
+    from PIL import ImageFont
+    try:
+        return ImageFont.truetype(AREA_FONT, size)
+    except OSError:
+        return ImageFont.load_default()
+
+
+def _area_box(draw, box, label: str, color: str, font, width: int) -> None:
+    x1, y1, x2, y2 = box
+    draw.rectangle(box, outline=color, width=width)
+    l, t, r, b = draw.textbbox((0, 0), label, font=font)
+    draw.rectangle((x1, y1, x1 + r - l + 14, y1 + b - t + 10), fill=color)
+    draw.text((x1 + 7 - l, y1 + 5 - t), label, fill="white", font=font)
+
+
+def _area_detail(ctx, page, comp: dict, panel: int, marks: dict[int, int], color: str):
+    """탭을 편 컴포넌트를 찍고 바뀐 카드에 번호 테두리. marks = {카드 n: 번호}
+    반환: (컴포넌트 이미지, 전체 페이지 이미지, 그때의 컴포넌트 좌표)"""
+    from PIL import ImageDraw
+    i = comp["i"]
+    _area_open(ctx, page, i, panel)
+    rect = page.evaluate(_AREA_RECT_JS, f'[data-pcm-comp="{i}"]')[0][1:]
+    sheet = _area_shot(page)
+    im = sheet.crop((rect[0], rect[1], min(rect[0] + rect[2], sheet.width), min(rect[1] + rect[3], sheet.height)))
+    rects = {int(x[0]): x[1:] for x in page.evaluate(_AREA_RECT_JS, "[data-pcm-comp]")}
+    d, font = ImageDraw.Draw(im), _area_font(26)
+    for key, x, y, w, h in page.evaluate(_AREA_RECT_JS, f'[data-pcm-card^="{i}-"]'):
+        no = marks.get(int(key.split("-")[1]))
+        x, y = x - rect[0], y - rect[1]
+        if no and w > 5 and h > 5 and x < im.width - 5:
+            _area_box(d, (max(x, 2), max(y, 2), min(x + w, im.width - 3), min(y + h, im.height - 3)), str(no), color, font, 5)
+    return im, sheet, rects
+
+
+def _area_layout(sheets: dict, was: list[dict], now: list[dict], areas: list[dict]):
+    """페이지 전체를 좌우로. 같은 영역은 같은 높이에 맞추고, 바뀐 영역만 진하게 + 테두리, 나머지는 흐리게.
+    바뀐 탭이 여럿이면 그 영역 자리에 탭 화면을 이어 붙인다."""
+    from difflib import SequenceMatcher
+    from PIL import Image, ImageDraw
+    w, gap, pad, bar = AREA_LAYOUT_COL_WIDTH, 24, 3, 24
+    font = _area_font(13)
+    hot = {"was": {a["was_comp"]["i"]: a for a in areas if a["was_comp"]}, "now": {a["now_comp"]["i"]: a for a in areas}}
+    n_of = lambda side, i: sum(len(a["changes"]) for a in areas if (a[side + "_comp"] or {}).get("i") == i)
+    tiles = {}
+    for side, comps in (("was", was), ("now", now)):
+        sheet, rects = sheets[side]
+        for c in comps:
+            x, y, cw, ch = rects.get(c["i"], (0, 0, 0, 0))
+            if cw < 5 or ch < 5 or y >= sheet.height:
+                continue
+            im = sheet.crop((max(x, 0), max(y, 0), min(x + cw, sheet.width), min(y + ch, sheet.height)))
+            if c["i"] in hot[side]:                 # 번호 테두리가 그려진 탭 화면들
+                shots = [a["ims"][side] for a in areas if (a[side + "_comp"] or {}).get("i") == c["i"]]
+                im = Image.new("RGB", (max(p.width for p in shots), sum(p.height for p in shots)), "white")
+                yy = 0
+                for p in shots:
+                    im.paste(p, (0, yy))
+                    yy += p.height
+            im = im.resize((w, max(1, round(im.height * w / im.width))), Image.LANCZOS)
+            tiles[side, c["i"]] = im if c["i"] in hot[side] else Image.blend(im, Image.new("RGB", im.size, "white"), 0.6)
+    rows = []
+    for op, i1, i2, j1, j2 in SequenceMatcher(None, [c["type"] for c in was], [c["type"] for c in now], autojunk=False).get_opcodes():
+        if op == "equal":
+            rows += [([was[i1 + k]], [now[j1 + k]]) for k in range(i2 - i1)]
+        else:
+            rows.append((was[i1:i2], now[j1:j2]))
+    placed, y = [], 0
+    for left, right in rows:
+        ends = [y]
+        for x, side, col in ((0, "was", left), (w + gap, "now", right)):
+            yy = y
+            for c in col:
+                im = tiles.get((side, c["i"]))
+                if im:
+                    yy += bar if c["i"] in hot[side] else 0
+                    placed.append((x, yy, im, side, c["i"]))
+                    yy += im.height + pad
+            ends.append(yy)
+        y = max(ends)
+    out = Image.new("RGB", (w * 2 + gap, max(y, 1)), "#E9EDF0")
+    d = ImageDraw.Draw(out)
+    for x, yy, im, side, i in placed:
+        out.paste(im, (x, yy))
+        if i in hot[side]:
+            color = _AREA_COLORS[side]
+            d.rectangle((x, yy - bar, x + w - 1, yy), fill=color)
+            d.rectangle((x, yy - bar, x + w - 1, yy + im.height - 1), outline=color, width=4)
+            d.text((x + 8, yy - bar + 4), f"바뀐 영역 - 카드 {n_of(side, i)}개", fill="white", font=font)
+    return out
+
+
+def _mark_rows(m, sc: str, areas: list[dict], rows: list[dict]) -> set[str]:
+    """바뀐 카드에 구분(kind)을 적고, 그 카드에 해당하는 감지 행의 id 를 돌려준다.
+    전 카드가 없거나 캠페인 링크가 아니었으면 신규다. checker 는 페이지 안에 같은 링크가 이미 있으면 디자인변경으로 적으므로 여기서 바로잡는다."""
+    rules = m.rules_for_site(m.parse_keyword_rules(), sc)
+    done: dict[str, set[str]] = defaultdict(set)
+    for ch in (ch for a in areas for ch in a["changes"]):
+        was = ch["was"]
+        was_campaign = was and (m.element_key(was["link"]) == m.element_key(ch["now"]["link"]) or m.match_rules(was["link"], rules))
+        ch["kind"] = "changed" if was_campaign else "new"
+        for r in rows:
+            if _is_detected(m, ch["now"], [r]):
+                done[r["id"]].add(ch["kind"])
+    for r in rows:
+        if r["id"] in done:
+            r["review"] = []                        # 같은 자리끼리 비교했으므로 전 / 후 의심 검토는 필요 없다
+            if done[r["id"]] == {"new"} and "new" in KINDS:
+                r["kind"] = "new"
+    return set(done)
+
+
+def area_compare(m, sc: str, page_key: str, rows: list[dict], out_dir: Path) -> dict | None:
+    """sitecode/페이지 하나의 영역 비교. 비교할 수 없으면 None (기존 전 / 후 표를 쓴다)."""
+    caps = [m._capture_path(r["capture"]) for r in rows if r["capture"]]
+    caps = [p for p in caps if p.is_file()]
+    if not caps:
+        return None
+    files = _area_was_files(sc, page_key, min(p.stat().st_mtime for p in caps))
+    if not files:
+        print(f"   {sc}/{page_key}: 감지 전 페이지 캡처(mhtml)가 없어 영역 비교 생략")
+        return None
+    import shutil
+    import tempfile
+    session = m._get_thread_session()
+    ctxs = []
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            def open_page(url: str):
+                kw = {"locale": m.BROWSER_LOCALE, "viewport": m.BROWSER_VIEWPORT}
+                if m.BROWSER_USER_AGENT:
+                    kw["user_agent"] = m.BROWSER_USER_AGENT
+                ctx = session._browser.new_context(**kw)
+                ctxs.append(ctx)
+                ctx.set_default_timeout(m.BROWSER_TIMEOUT_MS)
+                p = ctx.new_page()
+                p.goto(url, wait_until="domcontentloaded")
+                if url.startswith("http"):
+                    m._dismiss_cookie_popup(p, sc)
+                    m._scroll_through(p)
+                p.wait_for_timeout(1500)
+                p.evaluate(_AREA_UNSTICK_JS)
+                return ctx, p, p.evaluate(_AREA_COLLECT_JS, cfg)
+
+            cfg = {"minH": 40, "panel": AREA_PANEL_SELECTOR, "tab": AREA_TAB_SELECTOR, "card": AREA_CARD_SELECTORS}
+            url = m.build_url(sc, page_key)
+            now_ctx, now_page, now = open_page(url)
+            if not m._same_page(url, now_page.url):
+                print(f"   {sc}/{page_key}: 다른 URL 로 넘어가 영역 비교 생략 ({now_page.url})")
+                return None
+            areas = []
+            for k, src in enumerate(files):         # 가장 최근 캡처가 이미 바뀐 뒤면 더 앞선 것과 비교한다
+                local = Path(tmp) / f"was{k}.mhtml"     # 경로의 '#', 공백 때문에 짧은 이름으로 복사해서 연다
+                shutil.copyfile(src, local)
+                was_ctx, was_page, was = open_page(local.as_uri())
+                areas = _area_diff(m, was, now, rows)
+                if areas:
+                    break
+            if not areas:
+                print(f"   {sc}/{page_key}: {files[-1].name} 까지 비교해 바뀐 카드를 못 찾음 → 기존 전 / 후 표 사용")
+                return None
+            out_dir.mkdir(parents=True, exist_ok=True)
+            sheets: dict = {}
+            stamp, no = f"{sc}_{page_key}", 0
+            for k, a in enumerate(areas):
+                for ch in a["changes"]:
+                    no += 1
+                    ch["no"] = no
+                a["shots"], a["ims"] = {}, {}
+                for side, ctx, p in (("was", was_ctx, was_page), ("now", now_ctx, now_page)):
+                    comp = a[side + "_comp"]
+                    if not comp:
+                        continue
+                    marks = {ch[side]["n"]: ch["no"] for ch in a["changes"] if ch[side]}
+                    im, sheet, rects = _area_detail(ctx, p, comp, a["was_panel"] if side == "was" else a["panel"], marks,
+                                                    _AREA_COLORS[side])
+                    a["ims"][side] = im
+                    sheets.setdefault(side, (sheet, rects))
+                    im = im.resize((AREA_DETAIL_WIDTH, round(im.height * AREA_DETAIL_WIDTH / im.width)))
+                    a["shots"][side] = out_dir / f"{stamp}_area{k + 1}_{side}.jpg"
+                    im.save(a["shots"][side], quality=85)
+            if "was" not in sheets:                 # 영역 자체가 새로 생겼으면 전 페이지를 그대로 찍는다
+                sheets["was"] = (_area_shot(was_page), {int(x[0]): x[1:] for x in was_page.evaluate(_AREA_RECT_JS, "[data-pcm-comp]")})
+            whole, layout = _area_layout(sheets, was, now, areas), []
+            for top in range(0, whole.height, AREA_LAYOUT_SLICE):       # 긴 이미지는 Outlook 이 잘라 보여 줘서 나눠 넣는다
+                layout.append(out_dir / f"{stamp}_layout{len(layout) + 1}.jpg")
+                whole.crop((0, top, whole.width, min(top + AREA_LAYOUT_SLICE, whole.height))).save(layout[-1], quality=80)
+            ids = _mark_rows(m, sc, areas, rows)
+            print(f"   {sc}/{page_key}: {src.name} 과 비교, 바뀐 카드 {no}개")
+            return {"areas": areas, "layout": layout, "n": no, "hits": len(ids), "ids": ids, "url": m.build_url(sc, page_key),
+                    "was_at": datetime.fromtimestamp(src.stat().st_mtime).strftime("%m-%d %H:%M"),
+                    "now_at": datetime.now().strftime("%m-%d %H:%M"),
+                    "found_at": datetime.fromtimestamp(min(p.stat().st_mtime for p in caps)).strftime("%m-%d %H:%M")}
+        except Exception as e:
+            print(f"⚠ {sc}/{page_key}: 영역 비교 실패 → 기존 전 / 후 표 사용: {str(e).splitlines()[0][:200]}")
+            return None
+        finally:
+            for ctx in ctxs:
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
+            m._close_thread_session()               # 세션은 스레드마다 따로라 이 스레드 안에서 닫는다
+
+
+def _area_html(sc: str, page_key: str, res: dict, add_image) -> str:
+    """영역 비교 한 페이지 분: 한 줄 요약 → 바뀐 카드 표 → 탭별 AS-WAS / AS-IS → 전체 레이아웃."""
+    esc = html.escape
+    td = 'style="border:1px solid #ccc;padding:5px 7px;vertical-align:top"'
+    th = 'style="border:1px solid #ccc;padding:5px 7px;background:#f2f2f2;text-align:left"'
+
+    def card(c: dict | None, other: dict | None, color: str) -> str:
+        if not c:
+            return '<span style="color:#888">(없던 카드)</span>'
+        bold = "font-weight:bold;" if not other or other["title"] != c["title"] else ""
+        short = re.sub(r"^https?://(www\.)?[^/]+", "", c["link"])
+        lst = f"color:{color};font-weight:bold" if not other or other["link"] != c["link"] else "color:#888"
+        return (f'<span style="{bold}">{esc(c["title"])}</span><br>'
+                f'<a href="{esc(c["link"], quote=True)}" style="font-size:8.5pt;{lst}">{esc(short)}</a>')
+
+    names = [f"{a['now_comp']['head']}{' > ' + a['tab'] + ' 탭' if a['tab'] else ''}" for a in res["areas"]]
+    def tag(ch: dict) -> str:
+        text = ("디자인변경" if ch["kind"] == "changed" else "신규 (없던 카드)" if not ch["was"] else "신규 (다른 링크 → 캠페인 링크)")
+        return f'<br><b style="font-size:8.5pt;color:{_KIND_COLORS.get(ch["kind"], "#666")}">{text}</b>'
+
+    parts = [f'<p style="margin:6px 0 8px"><a href="{esc(res["url"], quote=True)}">{esc(res["url"])}</a><br>'
+             f'<b>바뀐 카드 {res["n"]}개</b> (감지된 클릭 요소 {res["hits"]}건): ' + ", ".join(f"{esc(n)} {len(a['changes'])}개" for n, a in zip(names, res["areas"]))
+             + f'<br><span style="color:#888;font-size:9pt">AS-WAS = {res["was_at"]} 페이지 캡처, 감지 {res["found_at"]}, '
+               f'AS-IS = {res["now_at"]} 에 연 페이지</span></p>',
+             f'<table style="border-collapse:collapse;font-size:9.5pt;margin:4px 0 10px" width="{AREA_DETAIL_WIDTH}">'
+             f'<tr><th {th} width="30">번호</th><th {th} width="120">영역</th><th {th}>AS-WAS</th><th {th}>AS-IS</th></tr>']
+    for a in res["areas"]:
+        for i, ch in enumerate(a["changes"]):
+            span = f'<td {td} rowspan="{len(a["changes"])}">{esc(a["now_comp"]["head"])}<br><b>{esc(a["tab"])}</b></td>' if not i else ""
+            parts.append(f'<tr><td {td} align="center"><b>{ch["no"]}</b></td>{span}<td {td}>{card(ch["was"], ch["now"], _AREA_COLORS["was"])}</td>'
+                         f'<td {td}>{card(ch["now"], ch["was"], _AREA_COLORS["now"])}{tag(ch)}</td></tr>')
+    parts.append("</table>")
+    for name, a in zip(names, res["areas"]):
+        for side, label, at in (("was", "AS-WAS", res["was_at"]), ("now", "AS-IS", res["now_at"])):
+            if side in a["shots"]:
+                parts.append(f'<p style="margin:10px 0 2px"><b style="color:{_AREA_COLORS[side]}">{label}</b> {esc(name)} '
+                             f'<span style="color:#888;font-size:9pt">({at})</span></p>'
+                             f'<img src="cid:{add_image(a["shots"][side])}" width="{AREA_DETAIL_WIDTH}" style="border:1px solid #ccc">')
+    lw = AREA_LAYOUT_COL_WIDTH * 2 + 24
+    parts.append(f'<p style="margin:16px 0 4px"><b>페이지 전체에서 바뀐 위치</b> '
+                 f'<span style="color:#888;font-size:9pt">흐린 부분은 감지 대상이 아닌 영역</span></p>'
+                 f'<table cellspacing="0" cellpadding="0" width="{lw}" style="border-collapse:collapse"><tr style="background:#eee">'
+                 f'<th width="50%" style="padding:4px 0">AS-WAS ({res["was_at"]})</th><th width="50%" style="padding:4px 0">AS-IS ({res["now_at"]})</th></tr>'
+                 + "".join(f'<tr><td colspan="2" style="padding:0;font-size:0;line-height:0"><img src="cid:{add_image(p)}" width="{lw}" '
+                           f'style="display:block;border:0"></td></tr>' for p in res["layout"]) + "</table>")
+    return "".join(parts)
+
+
 def build_html(m, by_site: dict[str, list[dict]], days: list[str],
                undetected: tuple[list[str], list[str]] | None = None,
-               excluded: list[str] | None = None) -> tuple[str, list[tuple[str, Path]], dict]:
+               excluded: list[str] | None = None,
+               area: dict[tuple[str, str], dict] | None = None) -> tuple[str, list[tuple[str, Path]], dict]:
     """sitecode 별 표 — 한 행 = 같은 캡처 쌍(전 · 후)을 공유하는 요소 묶음. 전 / 후 캡처 이미지를 나란히 놓는다."""
     esc = html.escape
     counts = defaultdict(int)
@@ -483,6 +943,19 @@ def build_html(m, by_site: dict[str, list[dict]], days: list[str],
         img = img_html(ref, scope)
         return f"<td {td}>{body}" + (f'<div style="margin-top:6px">{img}</div>' if img else "") + "</td>"
 
+    # 영역 비교로 찾은 요소는 맨 앞에 따로 싣고 아래 전 / 후 표에서는 뺀다 (못 찾은 요소는 표에 남는다)
+    area = area or {}
+    if area:
+        def add_image(path: Path) -> str:
+            images.append((f"pcm{len(images)}", path))
+            return images[-1][0]
+        parts.append(f'<h1 style="margin:24px 0 4px;font-size:15pt;color:{_AREA_COLORS["now"]}">바뀐 영역 비교 '
+                     f'<span style="font-size:10.5pt;color:#888">({len(area)}개 페이지)</span></h1>')
+        for (sc, page_key), res in sorted(area.items()):
+            parts.append(f'<h2 style="margin:16px 0 6px;font-size:12.5pt;border-bottom:2px solid {_AREA_COLORS["now"]}">{esc(sc)} / {esc(page_key)}</h2>'
+                         + _area_html(sc, page_key, res, add_image))
+        shown = {(sc, i) for (sc, _), res in area.items() for i in res["ids"]}
+        by_site = {sc: [r for r in rows if (sc, r["id"]) not in shown] for sc, rows in by_site.items()}
     # 종류(KINDS 순서 = 신규 → 디자인변경) 별로 큰 절을 나누고, 그 안에서 sitecode 별 표
     for kind in KINDS:
         sites = {sc: [r for r in rows if r["kind"] == kind] for sc, rows in by_site.items()}
@@ -491,7 +964,7 @@ def build_html(m, by_site: dict[str, list[dict]], days: list[str],
             continue
         color = _KIND_COLORS.get(kind, "#666")
         parts.append(f'<h1 style="margin:24px 0 4px;font-size:15pt;color:{color}">'
-                     f'{esc(m.KIND_LABELS.get(kind, kind))} {counts[kind]}건 '
+                     f'{esc(m.KIND_LABELS.get(kind, kind))} {sum(len(v) for v in sites.values())}건 '
                      f'<span style="font-size:10.5pt;color:#888">({len(sites)}개 site)</span></h1>')
         _site_tables(parts, sites, color, m, esc, td, th, img_html, side_cell)
     parts.append(f'<p style="margin-top:18px;color:#888">캡처 폴더: {esc(m._share_path(m.CAPTURE_DIR))}</p></div>')
@@ -547,7 +1020,7 @@ def send(m, subject: str, body: str, images: list[tuple[str, Path]]) -> str:
     for cid, path in images:
         inline = mail.Attachments.Add(str(path))
         inline.PropertyAccessor.SetProperty(m._MAPI_ATTACH_CONTENT_ID, cid)
-        if ATTACH_ORIGINALS:
+        if ATTACH_ORIGINALS and path.parent.name != AREA_SUBFOLDER:
             mail.Attachments.Add(str(path))
     to = mail.To
     mail.Send()
@@ -563,7 +1036,10 @@ def main() -> int:
                     help="본인에게만 [TEST] 제목으로 보내고 보낸 기록은 남기지 않는다 (--resend 포함)")
     ap.add_argument("--no-review", action="store_true",
                     help="보내기 전 검토에서 의심 쌍이 나와도 팀에 그대로 보낸다 (본인이 [CHECK] 메일을 확인한 뒤)")
+    ap.add_argument("--site", help="이 sitecode 만 (쉼표로 여러 개, --test / --dry-run 확인용)")
     args = ap.parse_args()
+    if args.site and not (args.test or args.dry_run):
+        ap.error("--site 는 --test 또는 --dry-run 과 같이 쓴다")
     if args.test:
         global CHANGE_MAIL_TO
         CHANGE_MAIL_TO = ""
@@ -583,6 +1059,9 @@ def main() -> int:
     sent_path = m.OUTPUT_DIR / SENT_LOG_NAME
     sent = load_json(sent_path)
     by_site = collect(state, set(days), sent, args.resend)
+    if args.site:
+        only = {s.strip().lower() for s in args.site.split(",")}
+        by_site = {sc: rows for sc, rows in by_site.items() if sc in only}
     n = sum(len(v) for v in by_site.values())
     print(f"checker: {checker_path.name} · 기간 {days[0]} ~ {days[-1]} · 대상 {n}건 / sitecode {len(by_site)}개")
     if not n:
@@ -594,10 +1073,29 @@ def main() -> int:
         print(f"기간 진행중 · 감지 안 됨 {len(undetected[0])}개: {', '.join(undetected[0]) or '없음'}")
         if undetected[1]:
             print(f"(API 제외 site) 기간 진행중 · 감지 안 됨 {len(undetected[1])}개: {', '.join(undetected[1])}")
+    for rows in by_site.values():
+        for r in rows:
+            r["review"] = review_pair(r)
+    excluded = excluded_links(m, days)
+    if excluded:
+        print(f"(제외 규칙으로 뺀 링크) {', '.join(excluded)}")
+    area: dict[tuple[str, str], dict] = {}
+    if AREA_COMPARE == "on" or (AREA_COMPARE == "test" and (args.test or args.dry_run)):
+        print("🧩 영역 비교")
+        groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+        for sc, rows in by_site.items():
+            for r in rows:
+                groups[(sc, r["page"])].append(r)
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(AREA_WORKERS) as ex:
+                jobs = {k: ex.submit(area_compare, m, *k, rows, m.OUTPUT_DIR / AREA_SUBFOLDER) for k, rows in groups.items()}
+            area = {k: f.result() for k, f in jobs.items() if f.result()}
+        except Exception as e:                      # 비교가 안 돼도 메일은 기존 모양으로 나가야 한다
+            print(f"⚠ 영역 비교 중단: {str(e).splitlines()[0][:200]}")
     flagged = []
     for sc, rows in by_site.items():
         for r in rows:
-            r["review"] = review_pair(r)
             if r["review"]:
                 flagged.append((sc, r))
     if flagged:
@@ -607,10 +1105,7 @@ def main() -> int:
     else:
         print("🔎 보내기 전 검토: 문제 없음")
     hold = bool(flagged) and REVIEW_BEFORE_SEND and not args.no_review and not args.test
-    excluded = excluded_links(m, days)
-    if excluded:
-        print(f"(제외 규칙으로 뺀 링크) {', '.join(excluded)}")
-    body, images, counts = build_html(m, by_site, days, undetected, excluded)
+    body, images, counts = build_html(m, by_site, days, undetected, excluded, area)
     summary = " · ".join(f"{m.KIND_LABELS.get(k, k)} {counts[k]}" for k in KINDS if counts[k])
     subject = f"{m.MAIL_SUBJECT_PREFIX}{SUBJECT_TAG} {days[-1][5:]} {summary} ({len(by_site)}개 site: {', '.join(sorted(by_site))})"
     print(subject)

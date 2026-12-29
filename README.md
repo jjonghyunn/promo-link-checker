@@ -1,10 +1,10 @@
 # promo_link_checker  
-<sub>2026-12-09  Jonghyun Park w/ Claude</sub>  
+<sub>2026-12-29  Jonghyun Park w/ Claude</sub>  
 국가별 **home · 프로모션(offer) 페이지의 클릭 가능한 요소** 중에 타겟 캠페인 링크가 걸려 있는지 매일 확인하고,
 결과를 `_daily_report.xlsx` 에 하루 1블록씩 누적하는 도구. 캡처는 **처음 보는 hit 요소, 또는 디자인이
 바뀐 요소가 있을 때만 1회** 찍는다(매일 누적 캡처하지 않음).
 
-- 단일 파일 `promo_link_checker_v1.15.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
+- 단일 파일 `promo_link_checker_v1.16.py` — 설정은 전부 상단 `사용자가 바꿔야 하는 부분` 블록.
 
 ---
 
@@ -14,7 +14,7 @@
 - `pip install playwright openpyxl`
 - 메일 알림(`MAIL_ON_FIRST_HIT`)을 켤 때만: `pip install pywin32` + 클래식 Outlook 데스크톱 앱 설치
   (화면에서는 새 Outlook 을 써도 된다. 아래 "Outlook 연결" 참조)
-- 영역 이미지 해시(`IMAGE_HASH_MODE`, 기본 `log`)용: `pip install pillow`. 없으면 경고만 남기고 해시를 건너뛴다
+- 영역 이미지 해시(`IMAGE_HASH_MODE`, 기본 `log`), 변경 메일의 영역 비교(`AREA_COMPARE`)용: `pip install pillow`. 없으면 경고만 남기고 건너뛴다
 - `python -m playwright install chromium` (최초 1회)
 
 ## 2. 설정 (파일 상단)
@@ -179,20 +179,20 @@ offer
 ## 3. 실행
 
 ```bash
-python promo_link_checker_v1.15.py                    # SITECODES 전체
-python promo_link_checker_v1.15.py --sitecodes ae,hq # 일부 국가만
-python promo_link_checker_v1.15.py --pages home       # 일부 페이지만
-python promo_link_checker_v1.15.py --no-capture       # hit 여도 캡처 안 함
-python promo_link_checker_v1.15.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
-python promo_link_checker_v1.15.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
-python promo_link_checker_v1.15.py --test-first-hit-mail de,br  # 첫 hit 메일 모양만 본인에게 [TEST] 로 (검사 안 함)
+python promo_link_checker_v1.16.py                    # SITECODES 전체
+python promo_link_checker_v1.16.py --sitecodes ae,hq # 일부 국가만
+python promo_link_checker_v1.16.py --pages home       # 일부 페이지만
+python promo_link_checker_v1.16.py --no-capture       # hit 여도 캡처 안 함
+python promo_link_checker_v1.16.py --no-mail          # 처음 hit 된 sitecode 가 있어도 메일 안 보냄
+python promo_link_checker_v1.16.py --debug            # 사이트별 클릭 요소 수 등 진단 로그
+python promo_link_checker_v1.16.py --test-first-hit-mail de,br  # 첫 hit 메일 모양만 본인에게 [TEST] 로 (검사 안 함)
 ```
 
 ## 4. 출력
 
 ```
 promo_link_checker/
-├── promo_link_checker_v1.15.py
+├── promo_link_checker_v1.16.py
 ├── README.md
 └── output/
     ├── _daily_report.xlsx            ← 일일 누적 리포트
@@ -317,7 +317,7 @@ promo_link_checker/
 작업명 `promo_link_checker_<캠페인>`, 매일 **09:31 · 12:01**, `pythonw.exe` 직접 실행(콘솔 창 없음):
 
 ```powershell
-$script   = "<운영 폴더>\promo_link_checker_v1.15.py"
+$script   = "<운영 폴더>\promo_link_checker_v1.16.py"
 $action   = New-ScheduledTaskAction -Execute "C:\Python314\pythonw.exe" -Argument "`"$script`"" -WorkingDirectory (Split-Path $script)
 $trigger  = @("09:31", "12:01") | ForEach-Object { $t = New-ScheduledTaskTrigger -Daily -At $_; $t.EndBoundary = "2026-12-10T23:59:59"; $t }
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
@@ -366,6 +366,14 @@ Get-ScheduledTask -TaskName "promo_link_checker_<캠페인>" | Get-ScheduledTask
     (메뉴를 펼친 캡처끼리, 펼치지 않은 캡처끼리 비교되게). 같으면 가장 늦은 기록.
     겹치는 class 가 하나도 없는 기록은 다른 자리의 요소라 '전' 으로 쓰지 않는다. 그런 기록뿐이면 신규로 분류한다
     (새로 생긴 GNB 메뉴 링크에 전날 KV 버튼이 '전' 으로 붙지 않게).
+- **영역 비교** (`AREA_COMPARE`, v1.16): 매일 캡처한 mhtml 에서 감지 직전 페이지(AS-WAS)를, 지금 연 페이지에서 AS-IS 를 읽어
+  감지된 요소가 있는 영역(컴포넌트, 탭)의 같은 자리 카드끼리 비교한다. 메일에는 바뀐 카드 표(제목, 링크) → 탭별 AS-WAS / AS-IS 확대(번호 테두리)
+  → 페이지 전체 레이아웃(바뀐 영역만 진하게) 순서로 싣는다. 이렇게 찾은 요소는 기존 전 / 후 표에서 빼고, 못 찾은 요소는 표에 남긴다.
+  - 구분: 그 자리의 전 카드가 캠페인 링크가 아니었거나 없던 카드면 **신규**, 전에도 캠페인 링크였으면 디자인변경. 제목의 건수도 이 기준이다.
+    (checker 는 같은 페이지에 같은 링크가 이미 있으면 디자인변경으로 적는다)
+  - 필요한 이유: 기존 '전' 은 같은 링크의 앞선 기록이라, 탭 안 카드가 캠페인 링크로 새로 교체되면 다른 자리의 카드가 '전' 으로 나왔다.
+  - 가장 최근 mhtml 이 이미 바뀐 뒤면 더 앞선 것과 비교한다 (`AREA_WAS_TRIES` 개까지). mhtml 이 없거나, 바뀐 카드를 못 찾거나,
+    GNB 메뉴처럼 본문 밖 요소면 기존 전 / 후 표로 나간다. AS-IS 는 메일을 만들 때 다시 연 화면이라 감지 시각과 몇 분 차이가 난다.
 - **보내기 전 검토** (`REVIEW_BEFORE_SEND`): 디자인변경의 전 / 후가 같은 요소인지 class, 텍스트, 크기,
   이미지 유무, 메뉴 캡처 여부로 확인한다. `REVIEW_MIN_MISMATCH`(기본 2) 개 이상 다르면 의심 쌍으로 보고
   '전' 칸에 "비교 확인 필요" 를 붙인다. 의심 쌍이 있으면 팀에 보내지 않고 본인에게만 `[CHECK]` 제목으로
@@ -384,12 +392,15 @@ Get-ScheduledTask -TaskName "promo_link_checker_<캠페인>" | Get-ScheduledTask
 | `SINCE_DAYS` | 오늘 포함 며칠 안의 기록을 볼지 |
 | `CARD_KINDS` | class 문자열 → 카드 종류 이름 (요소 설명에 쓴다) |
 | `MOVE_WAIT_SEC` | 보낸 메일이 받은편함에 올 때까지 기다렸다가 checker 의 `MAIL_MOVE_TO_FOLDER` 로 옮기는 최대 시간(초) |
+| `AREA_COMPARE` | 영역 비교. `off` 안 씀 / `test` 는 `--test`, `--dry-run` 에서만 / `on` 은 팀 메일에도 (기본값) |
+| `AREA_WAS_SOURCES` | 페이지(offer, home)별 매일 캡처 폴더와 mhtml 파일 패턴. 폴더가 없으면 기존 전 / 후 표로 나간다 |
 | `ATTACH_ORIGINALS` | 원본 캡처를 첨부로도 붙일지 (`False` 면 메일 용량이 절반 정도) |
 
 ```powershell
 python promo_change_mail.py              # 보낼 게 있으면 보낸다
 python promo_change_mail.py --dry-run    # 대상 · 본문만 확인 (output/_change_mail_preview.html)
 python promo_change_mail.py --test       # 본인에게만 [TEST] 로 (보낸 기록 안 남김)
+python promo_change_mail.py --dry-run --site ae   # 그 sitecode 만 (--test 와도 같이 쓴다)
 python promo_change_mail.py --no-review  # [CHECK] 확인 후 팀에 보냄 (다른 날이면 --day YYYY-MM-DD 도 같이)
 python promo_change_mail.py --day 2026-11-20 --resend   # 그날 요소를 다시 보냄
 ```
